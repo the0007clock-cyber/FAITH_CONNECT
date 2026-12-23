@@ -1,0 +1,1546 @@
+const express = require('express');
+const multer = require('multer');
+const path = require('node:path');
+const fs = require('node:fs');
+const crypto = require('node:crypto');
+const {
+  db,
+  logAudit,
+  sanitizeUser,
+  safeParseJSON,
+  formatEssential,
+  getClergyWithRatings,
+} = require('./src/db');
+const {
+  hashPassword,
+  verifyPassword,
+  signToken,
+  verifyToken,
+  extractToken,
+  setSessionCookie,
+  clearSessionCookie,
+} = require('./src/auth');
+const { getR2Config, uploadToR2 } = require('./src/r2');
+const { getCloudinaryConfig, uploadToCloudinary } = require('./src/cloudinary');
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+const VALID_RELIGIONS = ['hindu', 'muslim', 'sikh', 'christian'];
+const UPLOADS_DIR = path.join(__dirname, 'uploads');
+fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+
+app.use(express.json({ limit: '5mb' }));
+app.use('/uploads', express.static(UPLOADS_DIR));
+app.use(express.static(path.join(__dirname, 'public')));
+
+// Safe file upload (routes automatically to Cloudflare R2 when configured, else local disk)
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if ((file.mimetype || '').startsWith('image/')) return cb(null, true);
+    cb(new Error('Only image files are allowed'));
+  },
+});
+
+// Geo distance (Haversine km)
+function haversineKm(lat1, lng1, lat2, lng2) {
+  const R = 6371;
+  const rad = Math.PI / 180;
+  const dLat = (lat2 - lat1) * rad;
+  const dLng = (lng2 - lng1) * rad;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+// Auth lookup middleware
+function attachUser(req, _res, next) {
+  const token = extractToken(req);
+  if (!token) {
+    req.user = null;
+    return next();
+  }
+  const payload = verifyToken(token);
+  if (!payload || !payload.uid) {
+    req.user = null;
+    return next();
+  }
+  const row = db.prepare('SELECT * FROM users WHERE id = ?').get(payload.uid);
+  if (!row || row.status !== 'active' || row.token_version !== payload.tv) {
+    req.user = null;
+    return next();
+  }
+  req.user = sanitizeUser(row);
+  next();
+}
+
+app.use(attachUser);
+
+function requireAuth(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: 'Please log in to continue.' });
+  next();
+}
+
+function requireAdmin(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: 'Admin login required.' });
+  if (!['master_admin', 'sub_admin'].includes(req.user.role)) {
+    return res.status(403).json({ error: 'Admin access denied.' });
+  }
+  next();
+}
+
+function requireMasterAdmin(actionLabel) {
+  return (req, res, next) => {
+    if (!req.user) return res.status(401).json({ error: 'Login required.' });
+    if (req.user.role !== 'master_admin') {
+      logAudit({
+        actor: req.user,
+        action: actionLabel || 'BLOCKED_MASTER_ACTION',
+        targetType: 'admin_rbac',
+        targetId: req.params.id || 'n/a',
+        details: `Denied: ${req.user.name} (${req.user.role}) attempted ${req.method} ${req.originalUrl}. Sub-admins cannot remove or modify other admins.`,
+        allowed: 0,
+      });
+      return res.status(403).json({
+        error: 'Forbidden: Only the Master Admin can manage, edit, suspend, or remove admin accounts. Sub-admins cannot remove or modify each other.',
+      });
+    }
+    next();
+  };
+}
+
+function hasPermission(user, perm) {
+  if (!user) return false;
+  if (user.role === 'master_admin') return true;
+  if (user.role !== 'sub_admin') return false;
+  const perms = Array.isArray(user.permissions) ? user.permissions : [];
+  return perms.includes('all') || perms.includes(perm);
+}
+
+function requirePerm(perm) {
+  return (req, res, next) => {
+    if (!hasPermission(req.user, perm)) {
+      logAudit({
+        actor: req.user,
+        action: 'BLOCKED_PERMISSION',
+        targetType: perm,
+        targetId: req.params.id || 'n/a',
+        details: `Sub-admin lacked '${perm}' permission for ${req.method} ${req.originalUrl}.`,
+        allowed: 0,
+      });
+      return res.status(403).json({
+        error: `You do not have permission to manage '${perm}'. Contact the Master Admin.`,
+      });
+    }
+    next();
+  };
+}
+
+function issueSession(res, userRow) {
+  const token = signToken({ uid: userRow.id, role: userRow.role, tv: userRow.token_version });
+  setSessionCookie(res, token);
+  return token;
+}
+
+// ============================================================
+// IMAGE UPLOAD (Cloudflare R2 when configured, else local disk)
+// ============================================================
+app.get('/api/storage/status', requireAdmin, (_req, res) => {
+  const cl = getCloudinaryConfig();
+  const r2 = getR2Config();
+  if (cl.enabled) {
+    return res.json({
+      provider: 'cloudinary',
+      configured: true,
+      mode: cl.canSigned ? 'signed' : 'unsigned_preset',
+      folder: cl.folder,
+      cloud_name: cl.cloudName,
+    });
+  }
+  res.json({
+    provider: r2.enabled ? 'cloudflare_r2' : 'local',
+    configured: r2.enabled,
+    bucket: r2.enabled ? r2.bucket : null,
+  });
+});
+
+app.post('/api/upload', requireAdmin, upload.single('image'), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'No image file provided.' });
+  try {
+    const clResult = await uploadToCloudinary({
+      buffer: req.file.buffer,
+      originalname: req.file.originalname,
+      mimetype: req.file.mimetype,
+    });
+    if (clResult) return res.json(clResult);
+  } catch (err) {
+    console.error('Cloudinary upload failed, trying fallback:', err.message);
+  }
+  try {
+    const r2Result = await uploadToR2({
+      buffer: req.file.buffer,
+      originalname: req.file.originalname,
+      mimetype: req.file.mimetype,
+    });
+    if (r2Result) return res.json(r2Result);
+  } catch (err) {
+    console.error('Cloudflare R2 upload failed, falling back to local disk:', err.message);
+  }
+  const ext = path.extname(req.file.originalname || '').toLowerCase();
+  const safeExt = ['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext) ? ext : '.png';
+  const filename = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${safeExt}`;
+  fs.writeFileSync(path.join(UPLOADS_DIR, filename), req.file.buffer);
+  res.json({ url: `/uploads/${filename}`, storage: 'local' });
+});
+
+// ============================================================
+// REAL-TIME ADMIN STREAM (Server-Sent Events)
+// ============================================================
+const sseClients = new Set();
+
+function broadcastAdmin(event, payload = {}) {
+  const frame = `event: ${event}\ndata: ${JSON.stringify({ ...payload, ts: Date.now() })}\n\n`;
+  for (const res of sseClients) {
+    try {
+      res.write(frame);
+    } catch {
+      sseClients.delete(res);
+    }
+  }
+}
+
+function getCustomerList() {
+  return db.prepare(`
+    SELECT
+      u.id, u.name, u.email, u.phone, u.religion, u.email_verified, u.status, u.created_at, u.updated_at,
+      (SELECT COUNT(*) FROM bookings b WHERE b.user_id = u.id) AS bookings_count,
+      (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS orders_count,
+      (SELECT COUNT(*) FROM coupons c WHERE c.user_id = u.id) AS coupons_count
+    FROM users u
+    WHERE u.role = 'user'
+    ORDER BY u.id DESC
+  `).all();
+}
+
+function getReligionCounts() {
+  const rows = db.prepare(`
+    SELECT COALESCE(religion, 'pending') AS rel, COUNT(*) AS cnt
+    FROM users WHERE role = 'user'
+    GROUP BY COALESCE(religion, 'pending')
+  `).all();
+  const out = { hindu: 0, muslim: 0, sikh: 0, christian: 0, pending: 0 };
+  for (const r of rows) {
+    if (out[r.rel] !== undefined) out[r.rel] = r.cnt;
+  }
+  return out;
+}
+
+app.get('/api/admin/stream', requireAdmin, (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+  res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, admin: req.user.name })}\n\n`);
+  sseClients.add(res);
+
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(heartbeat);
+      sseClients.delete(res);
+    }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    sseClients.delete(res);
+  });
+});
+
+// ============================================================
+// AUTHENTICATION ROUTES (No-OTP Verification Link + Password + Reset Link)
+// ============================================================
+function createAuthToken(userId, purpose = 'verify', ttlMinutes = 30) {
+  const token = crypto.randomBytes(24).toString('hex');
+  const expiresAt = Date.now() + ttlMinutes * 60 * 1000;
+  db.prepare('INSERT INTO verification_tokens (user_id, token, purpose, expires_at) VALUES (?, ?, ?, ?)')
+    .run(userId, token, purpose, expiresAt);
+  return token;
+}
+
+// Step 1: Enter Name + Phone + Email -> sends verification link (no OTP!)
+app.post('/api/auth/send-verification', (req, res) => {
+  const name = String(req.body.name || '').trim();
+  const rawPhone = String(req.body.phone || '').replace(/\D/g, '');
+  const email = String(req.body.email || '').trim().toLowerCase();
+
+  if (!name || name.length < 2) {
+    return res.status(400).json({ error: 'Please enter your full name.' });
+  }
+  if (!rawPhone || rawPhone.length < 10) {
+    return res.status(400).json({ error: 'Please enter a valid 10-digit phone number.' });
+  }
+  if (!email || !email.includes('@')) {
+    return res.status(400).json({ error: 'Please enter a valid email address.' });
+  }
+
+  const matchedAdmin = db.prepare(`
+    SELECT * FROM users
+    WHERE (LOWER(email) = ? OR (phone IS NOT NULL AND phone != '' AND phone = ?))
+      AND role IN ('master_admin', 'sub_admin')
+    LIMIT 1
+  `).get(email, rawPhone);
+
+  if (matchedAdmin) {
+    return res.status(403).json({
+      requirePassword: true,
+      error: 'This account is already registered. Please sign in with your password (or use Forgot Password).',
+    });
+  }
+
+  let userRow = db.prepare(`
+    SELECT * FROM users
+    WHERE LOWER(email) = ? OR (phone IS NOT NULL AND phone != '' AND phone = ?)
+    LIMIT 1
+  `).get(email, rawPhone);
+
+  let isNew = false;
+  if (!userRow) {
+    isNew = true;
+    const info = db.prepare(`
+      INSERT INTO users (name, email, phone, password_hash, role, status, email_verified, religion)
+      VALUES (?, ?, ?, ?, 'user', 'active', 0, NULL)
+    `).run(name, email, rawPhone, hashPassword(crypto.randomBytes(16).toString('hex')));
+    userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid);
+  } else {
+    try {
+      db.prepare(`
+        UPDATE users SET name = ?, email = ?, phone = ?, updated_at = datetime('now')
+        WHERE id = ?
+      `).run(name, email, rawPhone, userRow.id);
+      userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userRow.id);
+    } catch {
+      db.prepare(`UPDATE users SET name = ?, updated_at = datetime('now') WHERE id = ?`).run(name, userRow.id);
+      userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userRow.id);
+    }
+  }
+
+  if (userRow.status !== 'active') {
+    return res.status(403).json({ error: 'This account has been suspended.' });
+  }
+
+  const vToken = createAuthToken(userRow.id, 'verify', 30);
+  const verifyPath = `/?verify_token=${vToken}`;
+  const safe = sanitizeUser(userRow);
+
+  broadcastAdmin(isNew ? 'customer_joined' : 'customer_updated', {
+    customer: {
+      id: safe.id,
+      name: safe.name,
+      email: safe.email,
+      phone: safe.phone,
+      email_verified: safe.email_verified,
+      religion: safe.religion,
+      created_at: safe.created_at,
+    },
+    religion_counts: getReligionCounts(),
+  });
+
+  if (isNew) {
+    logAudit({
+      actor: safe,
+      action: 'CUSTOMER_JOINED',
+      targetType: 'user',
+      targetId: safe.id,
+      details: `Customer ${safe.name} (${safe.phone}, ${safe.email}) requested verification link.`,
+    });
+  }
+
+  res.status(isNew ? 201 : 200).json({
+    sent: true,
+    verify_url: verifyPath,
+    email: safe.email,
+    phone: safe.phone,
+    message: 'Verification link generated. Demo mode: no external SMTP connected, tap the link below to simulate clicking your email.',
+  });
+});
+
+// Step 2: User taps verification link -> verifies account and starts session so they can create a password
+app.post('/api/auth/verify-link', (req, res) => {
+  const tokenStr = String(req.body.token || '').trim();
+  if (!tokenStr) return res.status(400).json({ error: 'Verification token is required.' });
+
+  const vt = db.prepare(`
+    SELECT * FROM verification_tokens
+    WHERE token = ? AND purpose = 'verify' AND used = 0 AND expires_at > ?
+    LIMIT 1
+  `).get(tokenStr, Date.now());
+  if (!vt) return res.status(400).json({ error: 'This verification link is invalid or has expired.' });
+
+  db.prepare('UPDATE verification_tokens SET used = 1 WHERE id = ?').run(vt.id);
+  db.prepare(`UPDATE users SET email_verified = 1, updated_at = datetime('now') WHERE id = ?`).run(vt.user_id);
+
+  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(vt.user_id);
+  if (!userRow || userRow.status !== 'active') {
+    return res.status(403).json({ error: 'Account unavailable or suspended.' });
+  }
+
+  const sessionToken = issueSession(res, userRow);
+  const safe = sanitizeUser(userRow);
+
+  broadcastAdmin('customer_updated', {
+    customer: {
+      id: safe.id,
+      name: safe.name,
+      email: safe.email,
+      phone: safe.phone,
+      email_verified: true,
+      religion: safe.religion,
+    },
+    religion_counts: getReligionCounts(),
+  });
+
+  logAudit({
+    actor: safe,
+    action: 'EMAIL_VERIFIED',
+    targetType: 'user',
+    targetId: safe.id,
+    details: `${safe.name} verified ${safe.email} and phone ${safe.phone}.`,
+  });
+
+  res.json({ ok: true, user: safe, token: sessionToken });
+});
+
+// Step 3: Verified user creates their password (can also skip and continue)
+app.post('/api/auth/set-password', requireAuth, (req, res) => {
+  const password = String(req.body.password || '');
+  if (password.length < 6) {
+    return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+  }
+  db.prepare(`UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?`)
+    .run(hashPassword(password), req.user.id);
+  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  res.json({ ok: true, user: sanitizeUser(userRow) });
+});
+
+// Forgot Password via Verified Email Link
+app.post('/api/auth/forgot-password', (req, res) => {
+  const email = String(req.body.email || '').trim().toLowerCase();
+  if (!email || !email.includes('@')) {
+    return res.status(400).json({ error: 'Enter your registered email address.' });
+  }
+  const userRow = db.prepare('SELECT * FROM users WHERE LOWER(email) = ? LIMIT 1').get(email);
+  if (!userRow) {
+    return res.status(404).json({ error: 'No account found with this email address.' });
+  }
+  if (!userRow.email_verified) {
+    return res.status(403).json({ error: 'This email is not verified yet. Complete email verification first.' });
+  }
+
+  const rToken = createAuthToken(userRow.id, 'reset', 30);
+  const resetPath = `/?reset_token=${rToken}`;
+  logAudit({
+    actor: sanitizeUser(userRow),
+    action: 'PASSWORD_RESET_REQUESTED',
+    targetType: 'auth',
+    targetId: userRow.id,
+    details: `Password reset link issued to verified email ${userRow.email}.`,
+  });
+
+  res.json({
+    sent: true,
+    reset_url: resetPath,
+    email: userRow.email,
+    message: 'Password reset link generated for your verified email. Demo mode: tap the link below to reset now.',
+  });
+});
+
+app.post('/api/auth/reset-password', (req, res) => {
+  const tokenStr = String(req.body.token || '').trim();
+  const password = String(req.body.password || '');
+  if (!tokenStr) return res.status(400).json({ error: 'Reset token is required.' });
+  if (password.length < 6) return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+
+  const vt = db.prepare(`
+    SELECT * FROM verification_tokens
+    WHERE token = ? AND purpose = 'reset' AND used = 0 AND expires_at > ?
+    LIMIT 1
+  `).get(tokenStr, Date.now());
+  if (!vt) return res.status(400).json({ error: 'This reset link is invalid or has expired.' });
+
+  db.prepare('UPDATE verification_tokens SET used = 1 WHERE id = ?').run(vt.id);
+  db.prepare(`UPDATE users SET password_hash = ?, token_version = token_version + 1, updated_at = datetime('now') WHERE id = ?`)
+    .run(hashPassword(password), vt.user_id);
+
+  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(vt.user_id);
+  if (!userRow || userRow.status !== 'active') {
+    return res.status(403).json({ error: 'Account unavailable or suspended.' });
+  }
+  const sessionToken = issueSession(res, userRow);
+  const safe = sanitizeUser(userRow);
+  logAudit({
+    actor: safe,
+    action: 'PASSWORD_RESET_COMPLETED',
+    targetType: 'auth',
+    targetId: safe.id,
+    details: `Password reset completed via verified email ${safe.email}.`,
+  });
+
+  res.json({ ok: true, user: safe, token: sessionToken });
+});
+
+app.post('/api/auth/register', (req, res) => {
+  const name = String(req.body.name || '').trim();
+  const email = req.body.email ? String(req.body.email).trim().toLowerCase() : null;
+  const phone = req.body.phone ? String(req.body.phone).replace(/\D/g, '') : null;
+  const password = String(req.body.password || '');
+
+  if (!name) return res.status(400).json({ error: 'Name is required.' });
+  if (!email && !phone) return res.status(400).json({ error: 'Provide an email or phone number.' });
+  if (password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+
+  try {
+    const info = db.prepare(`
+      INSERT INTO users (name, email, phone, password_hash, role, status, email_verified, religion)
+      VALUES (?, ?, ?, ?, 'user', 'active', 0, NULL)
+    `).run(name, email || null, phone || null, hashPassword(password));
+    const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid);
+    const token = issueSession(res, userRow);
+    const safe = sanitizeUser(userRow);
+    broadcastAdmin('customer_joined', { customer: safe, religion_counts: getReligionCounts() });
+    res.status(201).json({ user: safe, token });
+  } catch (err) {
+    if (String(err.message).includes('UNIQUE')) {
+      return res.status(409).json({ error: 'An account with this email or phone already exists.' });
+    }
+    res.status(500).json({ error: 'Registration failed.' });
+  }
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const identifier = String(req.body.identifier || req.body.email || req.body.phone || '').trim();
+  const password = String(req.body.password || '');
+  if (!identifier || !password) {
+    return res.status(400).json({ error: 'Email/phone and password are required.' });
+  }
+
+  const lower = identifier.toLowerCase();
+  const digits = identifier.replace(/\D/g, '');
+  const userRow = db.prepare(`
+    SELECT * FROM users
+    WHERE LOWER(email) = ? OR (phone IS NOT NULL AND phone != '' AND phone = ?)
+    LIMIT 1
+  `).get(lower, digits || '__none__');
+
+  if (!userRow || !verifyPassword(password, userRow.password_hash)) {
+    return res.status(401).json({ error: 'Invalid credentials. Please try again.' });
+  }
+  if (userRow.status !== 'active') {
+    return res.status(403).json({ error: 'This account has been suspended by the Master Admin.' });
+  }
+  const token = issueSession(res, userRow);
+  if (userRow.role !== 'user') {
+    logAudit({
+      actor: sanitizeUser(userRow),
+      action: 'ADMIN_LOGIN',
+      targetType: 'auth',
+      targetId: userRow.id,
+      details: `${userRow.role_title || userRow.role} signed in.`,
+    });
+  }
+  res.json({ user: sanitizeUser(userRow), token });
+});
+
+app.post('/api/auth/logout', (_req, res) => {
+  clearSessionCookie(res);
+  res.json({ ok: true });
+});
+
+app.get('/api/auth/me', (req, res) => {
+  res.json({ user: req.user });
+});
+
+app.patch('/api/auth/religion', requireAuth, (req, res) => {
+  const religion = String(req.body.religion || '').toLowerCase();
+  if (!VALID_RELIGIONS.includes(religion)) {
+    return res.status(400).json({ error: 'Choose Hindu, Muslim, Sikh, or Christian.' });
+  }
+  db.prepare(`UPDATE users SET religion = ?, updated_at = datetime('now') WHERE id = ?`).run(religion, req.user.id);
+  const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  const safe = sanitizeUser(updated);
+  if (safe.role === 'user') {
+    broadcastAdmin('customer_updated', {
+      customer: {
+        id: safe.id,
+        name: safe.name,
+        email: safe.email,
+        phone: safe.phone,
+        religion: safe.religion,
+      },
+      religion_counts: getReligionCounts(),
+    });
+  }
+  res.json({ user: safe });
+});
+
+// ============================================================
+// FEATURE FLAGS & PUBLIC LIVE STREAM
+// ============================================================
+const publicSseClients = new Set();
+
+function broadcastPublic(event, payload = {}) {
+  const frame = `event: ${event}\ndata: ${JSON.stringify({ ...payload, ts: Date.now() })}\n\n`;
+  for (const res of publicSseClients) {
+    try { res.write(frame); } catch { publicSseClients.delete(res); }
+  }
+}
+
+function getFeatureFlags() {
+  const rows = db.prepare('SELECT key, value, label, description, updated_at FROM app_settings ORDER BY key ASC').all();
+  const flags = {};
+  for (const r of rows) {
+    flags[r.key] = r.value === 'true';
+  }
+  return { flags, items: rows.map((r) => ({ ...r, enabled: r.value === 'true' })) };
+}
+
+function isFeatureEnabled(key) {
+  const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(key);
+  return row ? row.value === 'true' : true;
+}
+
+app.get('/api/stream', (_req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+  res.write(`event: features_updated\ndata: ${JSON.stringify(getFeatureFlags())}\n\n`);
+  publicSseClients.add(res);
+  const hb = setInterval(() => {
+    try { res.write(': ping\n\n'); } catch { clearInterval(hb); publicSseClients.delete(res); }
+  }, 25000);
+  res.on('close', () => { clearInterval(hb); publicSseClients.delete(res); });
+});
+
+app.get('/api/features', (_req, res) => {
+  res.json(getFeatureFlags());
+});
+
+// ============================================================
+// COMMUNITY FEED (Controlled by feature_community ON/OFF flag)
+// ============================================================
+app.get('/api/community', (req, res) => {
+  if (!isFeatureEnabled('feature_community')) {
+    return res.status(403).json({ error: 'Community Feed is currently disabled by the Master Admin.' });
+  }
+  const religion = VALID_RELIGIONS.includes(String(req.query.religion || '').toLowerCase())
+    ? String(req.query.religion).toLowerCase()
+    : 'hindu';
+  const posts = db.prepare('SELECT * FROM community_posts WHERE religion = ? ORDER BY id DESC LIMIT 50').all(religion);
+  res.json({ posts });
+});
+
+app.post('/api/community', requireAuth, (req, res) => {
+  if (!isFeatureEnabled('feature_community')) {
+    return res.status(403).json({ error: 'Community Feed is currently disabled.' });
+  }
+  const title = String(req.body.title || '').trim().slice(0, 120);
+  const body = String(req.body.body || '').trim().slice(0, 800);
+  const tag = String(req.body.tag || 'Reflection').trim().slice(0, 30);
+  const religion = VALID_RELIGIONS.includes(req.body.religion) ? req.body.religion : (req.user.religion || 'hindu');
+  if (!title || !body) return res.status(400).json({ error: 'Title and message are required.' });
+
+  const info = db.prepare(`
+    INSERT INTO community_posts (religion, user_id, author_name, author_role, title, body, tag)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(religion, req.user.id, req.user.name, req.user.role, title, body, tag);
+  const post = db.prepare('SELECT * FROM community_posts WHERE id = ?').get(info.lastInsertRowid);
+  broadcastPublic('community_updated', { religion, post });
+  res.status(201).json({ post });
+});
+
+app.post('/api/community/:id/like', requireAuth, (req, res) => {
+  if (!isFeatureEnabled('feature_community')) {
+    return res.status(403).json({ error: 'Community Feed is currently disabled.' });
+  }
+  const id = Number(req.params.id);
+  db.prepare('UPDATE community_posts SET likes = likes + 1 WHERE id = ?').run(id);
+  const post = db.prepare('SELECT * FROM community_posts WHERE id = ?').get(id);
+  if (!post) return res.status(404).json({ error: 'Post not found.' });
+  res.json({ post });
+});
+
+app.delete('/api/community/:id', requireAuth, (req, res) => {
+  const id = Number(req.params.id);
+  const post = db.prepare('SELECT * FROM community_posts WHERE id = ?').get(id);
+  if (!post) return res.status(404).json({ error: 'Post not found.' });
+  if (post.user_id !== req.user.id && !['master_admin', 'sub_admin'].includes(req.user.role)) {
+    return res.status(403).json({ error: 'Not allowed.' });
+  }
+  db.prepare('DELETE FROM community_posts WHERE id = ?').run(id);
+  broadcastPublic('community_updated', { religion: post.religion, deletedId: id });
+  res.json({ deleted: true });
+});
+
+// ============================================================
+// PUBLIC / USER FAITH DATA
+// ============================================================
+app.get('/api/faith-data', (req, res) => {
+  const requested = String(req.query.religion || (req.user && req.user.religion) || 'hindu').toLowerCase();
+  const religion = VALID_RELIGIONS.includes(requested) ? requested : 'hindu';
+  const { flags } = getFeatureFlags();
+
+  const places = db.prepare('SELECT * FROM places WHERE religion = ? ORDER BY id ASC').all(religion);
+  const clergy = getClergyWithRatings('WHERE religion = ?', [religion]);
+  const services = db.prepare('SELECT * FROM services WHERE religion = ? ORDER BY id ASC').all(religion);
+  const essentials = flags.feature_store !== false
+    ? db.prepare('SELECT * FROM essentials WHERE religion = ? ORDER BY id DESC').all(religion).map(formatEssential)
+    : [];
+  const community = flags.feature_community !== false
+    ? db.prepare('SELECT * FROM community_posts WHERE religion = ? ORDER BY id DESC LIMIT 50').all(religion)
+    : [];
+
+  // Public leadership profiles (photo, name, role_title, bio, responsibilities — no sensitive fields!)
+  const team = db.prepare(`
+    SELECT id, name, role, role_title, photo, bio, responsibilities
+    FROM users
+    WHERE role IN ('master_admin', 'sub_admin') AND status = 'active'
+    ORDER BY CASE role WHEN 'master_admin' THEN 0 ELSE 1 END, id ASC
+  `).all();
+
+  res.json({ religion, features: flags, places, clergy, services, essentials, community, team });
+});
+
+// Place Check-in -> Random Discount Coupon
+app.post('/api/places/:id/checkin', requireAuth, (req, res) => {
+  if (!isFeatureEnabled('feature_coupons')) {
+    return res.status(403).json({ error: 'Check-in reward coupons are currently turned off by the Master Admin.' });
+  }
+  const place = db.prepare('SELECT * FROM places WHERE id = ?').get(Number(req.params.id));
+  if (!place) return res.status(404).json({ error: 'Place not found.' });
+
+  const lat = Number(req.body.lat);
+  const lng = Number(req.body.lng);
+  const demoOverride = Boolean(req.body.demoOverride);
+  const dist = Number.isFinite(lat) && Number.isFinite(lng) ? haversineKm(lat, lng, place.lat, place.lng) : 99;
+
+  if (dist > 0.35 && !demoOverride) {
+    return res.status(400).json({
+      requiresOverride: true,
+      distanceKm: Number(dist.toFixed(2)),
+      error: `You appear to be ${dist.toFixed(1)} km away from ${place.name}.`,
+    });
+  }
+
+  const pool = [
+    { pct: 2, w: 50 },
+    { pct: 3, w: 30 },
+    { pct: 5, w: 15 },
+    { pct: 0, w: 5 },
+  ];
+  let r = Math.random() * 100;
+  let pick = pool[0];
+  for (const p of pool) {
+    if (r < p.w) {
+      pick = p;
+      break;
+    }
+    r -= p.w;
+  }
+
+  if (!pick.pct) {
+    return res.json({ won: false, message: 'Thank you for checking in! Better luck for a coupon next time.' });
+  }
+
+  const code = 'FC' + crypto.randomBytes(3).toString('hex').toUpperCase();
+  const expiresAt = new Date(Date.now() + 15 * 864e5).toISOString().slice(0, 10);
+  db.prepare(`
+    INSERT INTO coupons (user_id, religion, place_id, place_name, code, pct, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(req.user.id, place.religion, place.id, place.name, code, pick.pct, expiresAt);
+
+  res.json({
+    won: true,
+    coupon: { code, pct: pick.pct, expires_at: expiresAt, place_name: place.name, religion: place.religion },
+    message: `Blessed! You unlocked a ${pick.pct}% off coupon (${code}).`,
+  });
+});
+
+app.get('/api/coupons/mine', requireAuth, (req, res) => {
+  const rows = db.prepare('SELECT * FROM coupons WHERE user_id = ? ORDER BY id DESC').all(req.user.id);
+  res.json({ coupons: rows });
+});
+
+// ============================================================
+// CLERGY REVIEWS & RATINGS
+// ============================================================
+app.get('/api/clergy/:id/reviews', (req, res) => {
+  const reviews = db
+    .prepare('SELECT id, user_name, service_name, rating, comment, created_at FROM reviews WHERE clergy_id = ? ORDER BY id DESC')
+    .all(Number(req.params.id));
+  res.json({ reviews });
+});
+
+app.post('/api/clergy/:id/reviews', requireAuth, (req, res) => {
+  const clergyId = Number(req.params.id);
+  const clergy = db.prepare('SELECT * FROM clergy WHERE id = ?').get(clergyId);
+  if (!clergy) return res.status(404).json({ error: 'Profile not found.' });
+
+  const rating = Math.round(Number(req.body.rating));
+  const comment = String(req.body.comment || '').trim().slice(0, 600);
+  const bookingId = req.body.booking_id ? Number(req.body.booking_id) : null;
+  let serviceName = String(req.body.service_name || '').trim();
+
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    return res.status(400).json({ error: 'Please select a star rating from 1 to 5.' });
+  }
+
+  if (bookingId) {
+    const bk = db.prepare('SELECT * FROM bookings WHERE id = ? AND user_id = ?').get(bookingId, req.user.id);
+    if (!bk) return res.status(404).json({ error: 'Booking not found.' });
+    if (bk.reviewed) return res.status(409).json({ error: 'You have already rated this booking.' });
+    serviceName = serviceName || bk.service_name;
+    db.prepare('UPDATE bookings SET reviewed = 1, status = ? WHERE id = ?').run('completed', bookingId);
+  }
+
+  db.prepare(`
+    INSERT INTO reviews (clergy_id, booking_id, user_id, user_name, service_name, rating, comment)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(clergyId, bookingId, req.user.id, req.user.name, serviceName, rating, comment);
+
+  const updated = getClergyWithRatings('WHERE id = ?', [clergyId])[0];
+  res.status(201).json({ ok: true, clergy: updated });
+});
+
+// ============================================================
+// BOOKINGS
+// ============================================================
+app.post('/api/bookings', requireAuth, (req, res) => {
+  const clergyId = req.body.clergy_id ? Number(req.body.clergy_id) : null;
+  const serviceId = req.body.service_id ? Number(req.body.service_id) : null;
+  const bookingDate = String(req.body.booking_date || '').trim();
+  const bookingTime = String(req.body.booking_time || '').trim();
+  const address = String(req.body.address || '').trim();
+  const notes = String(req.body.notes || '').trim();
+  const religion = VALID_RELIGIONS.includes(req.body.religion) ? req.body.religion : (req.user.religion || 'hindu');
+
+  if (!bookingDate || !bookingTime || !address) {
+    return res.status(400).json({ error: 'Date, time, and address are required.' });
+  }
+
+  const clergy = clergyId ? db.prepare('SELECT * FROM clergy WHERE id = ?').get(clergyId) : null;
+  const service = serviceId ? db.prepare('SELECT * FROM services WHERE id = ?').get(serviceId) : null;
+
+  const info = db.prepare(`
+    INSERT INTO bookings (user_id, user_name, user_contact, religion, clergy_id, clergy_name, service_id, service_name, booking_date, booking_time, address, notes, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed')
+  `).run(
+    req.user.id,
+    req.user.name,
+    req.user.phone || req.user.email || '',
+    religion,
+    clergy ? clergy.id : null,
+    clergy ? clergy.name : String(req.body.clergy_name || 'Assigned Partner'),
+    service ? service.id : null,
+    service ? service.name : String(req.body.service_name || 'Sacred Ceremony'),
+    bookingDate,
+    bookingTime,
+    address,
+    notes
+  );
+
+  const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(info.lastInsertRowid);
+  broadcastAdmin('booking_updated', { booking });
+  res.status(201).json({ booking });
+});
+
+app.get('/api/bookings/mine', requireAuth, (req, res) => {
+  const rows = db.prepare('SELECT * FROM bookings WHERE user_id = ? ORDER BY id DESC').all(req.user.id);
+  res.json({ bookings: rows });
+});
+
+app.patch('/api/bookings/:id/complete', requireAuth, (req, res) => {
+  const id = Number(req.params.id);
+  const bk = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+  if (!bk) return res.status(404).json({ error: 'Booking not found.' });
+  if (bk.user_id !== req.user.id && !hasPermission(req.user, 'bookings')) {
+    return res.status(403).json({ error: 'Not allowed.' });
+  }
+  db.prepare(`UPDATE bookings SET status = 'completed' WHERE id = ?`).run(id);
+  res.json({ booking: db.prepare('SELECT * FROM bookings WHERE id = ?').get(id) });
+});
+
+// ============================================================
+// E-COMMERCE ORDERS (with Quality Variants & Coupon Discount)
+// ============================================================
+app.post('/api/orders', requireAuth, (req, res) => {
+  if (!isFeatureEnabled('feature_store')) {
+    return res.status(403).json({ error: 'The store is currently turned off by the Master Admin.' });
+  }
+  const items = Array.isArray(req.body.items) ? req.body.items : [];
+  const address = String(req.body.address || '').trim();
+  const couponCode = String(req.body.coupon_code || '').trim().toUpperCase();
+  const paymentMode = String(req.body.payment_mode || 'COD').trim();
+  const religion = VALID_RELIGIONS.includes(req.body.religion) ? req.body.religion : (req.user.religion || 'hindu');
+
+  if (!items.length) return res.status(400).json({ error: 'Your cart is empty.' });
+  if (!address) return res.status(400).json({ error: 'Delivery address is required.' });
+
+  const resolvedItems = [];
+  let subtotal = 0;
+
+  for (const rawItem of items) {
+    const prodRow = db.prepare('SELECT * FROM essentials WHERE id = ?').get(Number(rawItem.id));
+    if (!prodRow) continue;
+    const prod = formatEssential(prodRow);
+    const qty = Math.max(1, Math.min(20, Math.round(Number(rawItem.qty || 1))));
+    const variant = prod.variants.find((v) => v.id === rawItem.variant_id) || prod.variants[0];
+    const lineTotal = Number(variant.price) * qty;
+    subtotal += lineTotal;
+    resolvedItems.push({
+      id: prod.id,
+      name: prod.name,
+      variant_id: variant.id,
+      quality: variant.quality,
+      label: variant.label,
+      price: Number(variant.price),
+      qty,
+      line_total: lineTotal,
+    });
+  }
+
+  if (!resolvedItems.length) return res.status(400).json({ error: 'No valid products found.' });
+
+  let discount = 0;
+  let appliedCoupon = null;
+  if (couponCode) {
+    const cp = db.prepare('SELECT * FROM coupons WHERE UPPER(code) = ? AND user_id = ? AND used = 0').get(couponCode, req.user.id);
+    if (!cp) return res.status(400).json({ error: 'Coupon is invalid or already used.' });
+    if (cp.expires_at < new Date().toISOString().slice(0, 10)) {
+      return res.status(400).json({ error: 'Coupon has expired.' });
+    }
+    discount = Math.round((subtotal * cp.pct) / 100);
+    appliedCoupon = cp;
+  }
+
+  const total = Math.max(0, subtotal - discount);
+  const info = db.prepare(`
+    INSERT INTO orders (user_id, user_name, user_contact, religion, items_json, subtotal, discount, coupon_code, total, address, payment_mode, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed')
+  `).run(
+    req.user.id,
+    req.user.name,
+    req.user.phone || req.user.email || '',
+    religion,
+    JSON.stringify(resolvedItems),
+    subtotal,
+    discount,
+    appliedCoupon ? appliedCoupon.code : null,
+    total,
+    address,
+    paymentMode
+  );
+
+  if (appliedCoupon) {
+    db.prepare('UPDATE coupons SET used = 1 WHERE id = ?').run(appliedCoupon.id);
+  }
+
+  const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(info.lastInsertRowid);
+  const fullOrder = { ...order, items: safeParseJSON(order.items_json, []) };
+  broadcastAdmin('order_updated', { order: fullOrder });
+  res.status(201).json({ order: fullOrder });
+});
+
+app.get('/api/orders/mine', requireAuth, (req, res) => {
+  const rows = db.prepare('SELECT * FROM orders WHERE user_id = ? ORDER BY id DESC').all(req.user.id);
+  res.json({
+    orders: rows.map((o) => ({ ...o, items: safeParseJSON(o.items_json, []) })),
+  });
+});
+
+// ============================================================
+// ADMIN DASHBOARD OVERVIEW, REAL-TIME CUSTOMERS & FEATURE FLAGS
+// ============================================================
+app.get('/api/admin/overview', requireAdmin, (req, res) => {
+  const stats = {
+    customers: db.prepare(`SELECT COUNT(*) AS c FROM users WHERE role = 'user'`).get().c,
+    places: db.prepare('SELECT COUNT(*) AS c FROM places').get().c,
+    clergy: db.prepare('SELECT COUNT(*) AS c FROM clergy').get().c,
+    services: db.prepare('SELECT COUNT(*) AS c FROM services').get().c,
+    essentials: db.prepare('SELECT COUNT(*) AS c FROM essentials').get().c,
+    bookings: db.prepare('SELECT COUNT(*) AS c FROM bookings').get().c,
+    orders: db.prepare('SELECT COUNT(*) AS c FROM orders').get().c,
+    coupons: db.prepare('SELECT COUNT(*) AS c FROM coupons').get().c,
+    sub_admins: db.prepare(`SELECT COUNT(*) AS c FROM users WHERE role = 'sub_admin' AND status = 'active'`).get().c,
+    reviews: db.prepare('SELECT COUNT(*) AS c FROM reviews').get().c,
+    blocked_attempts: db.prepare('SELECT COUNT(*) AS c FROM audit_logs WHERE allowed = 0').get().c,
+  };
+  res.json({ stats, religion_counts: getReligionCounts(), features: getFeatureFlags().flags, me: req.user });
+});
+
+// All Admins receive the live customer/leads list (Name, Phone, Email, Verified, Religion)
+app.get('/api/admin/customers', requireAdmin, (_req, res) => {
+  res.json({ customers: getCustomerList(), religion_counts: getReligionCounts() });
+});
+
+// Master Admin ON/OFF Feature Toggles (broadcasts instantly to entire app!)
+app.get('/api/admin/features', requireAdmin, (_req, res) => {
+  res.json(getFeatureFlags());
+});
+
+app.patch('/api/admin/features/:key', requireAdmin, requireMasterAdmin('BLOCKED_FEATURE_TOGGLE'), (req, res) => {
+  const key = String(req.params.key || '').trim();
+  const existing = db.prepare('SELECT * FROM app_settings WHERE key = ?').get(key);
+  if (!existing) return res.status(404).json({ error: 'Feature flag not found.' });
+
+  const enabled = Boolean(req.body.enabled);
+  db.prepare(`UPDATE app_settings SET value = ?, updated_at = datetime('now') WHERE key = ?`)
+    .run(enabled ? 'true' : 'false', key);
+
+  const payload = getFeatureFlags();
+  logAudit({
+    actor: req.user,
+    action: 'FEATURE_FLAG_TOGGLED',
+    targetType: 'feature',
+    targetId: key,
+    details: `${existing.label} switched ${enabled ? 'ON' : 'OFF'} globally across the entire app.`,
+  });
+
+  // Push instantly to every connected user and admin!
+  broadcastPublic('features_updated', payload);
+  broadcastAdmin('features_updated', payload);
+  res.json(payload);
+});
+
+// ============================================================
+// PAYMENT GATEWAYS & UPI QR SETTINGS (Master Admin Controlled)
+// ============================================================
+db.exec(`
+  CREATE TABLE IF NOT EXISTS payment_settings (
+    provider TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    mode TEXT NOT NULL DEFAULT 'test',
+    public_key TEXT NOT NULL DEFAULT '',
+    secret_key TEXT NOT NULL DEFAULT '',
+    upi_id TEXT NOT NULL DEFAULT '',
+    qr_image TEXT NOT NULL DEFAULT '',
+    payment_link TEXT NOT NULL DEFAULT '',
+    instructions TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+
+const seedPay = db.prepare(`
+  INSERT OR IGNORE INTO payment_settings (provider, label, enabled, mode, instructions)
+  VALUES (?, ?, ?, ?, ?)
+`);
+seedPay.run('cod', 'Cash on Delivery (COD)', 1, 'live', 'Pay securely in cash when your sacred essentials arrive.');
+seedPay.run('upi_qr', 'UPI / QR Code Pay', 1, 'live', 'Scan the QR code with GPay, PhonePe, or Paytm and confirm your order.');
+seedPay.run('razorpay', 'Razorpay', 0, 'test', 'Paste your Razorpay Key ID (rzp_test_... / rzp_live_...) and optional Secret Key.');
+seedPay.run('paypal', 'PayPal', 0, 'sandbox', 'Paste your PayPal Client ID, Merchant Email, or direct PayPal.me payment link.');
+seedPay.run('custom_link', 'Custom Gateway / Payment Link', 0, 'live', 'Paste any external checkout link or gateway reference.');
+
+function maskSecret(val) {
+  if (!val) return '';
+  if (val.length <= 4) return '••••';
+  return '••••••' + val.slice(-4);
+}
+
+function getPublicPaymentMethods() {
+  const rows = db.prepare('SELECT provider, label, enabled, mode, public_key, upi_id, qr_image, payment_link, instructions FROM payment_settings WHERE enabled = 1 ORDER BY rowid ASC').all();
+  return rows.map((r) => ({ ...r, enabled: Boolean(r.enabled) }));
+}
+
+function getAdminPaymentMethods() {
+  const rows = db.prepare('SELECT * FROM payment_settings ORDER BY rowid ASC').all();
+  return rows.map((r) => ({
+    provider: r.provider,
+    label: r.label,
+    enabled: Boolean(r.enabled),
+    mode: r.mode,
+    public_key: r.public_key,
+    has_secret: Boolean(r.secret_key),
+    secret_masked: maskSecret(r.secret_key),
+    upi_id: r.upi_id,
+    qr_image: r.qr_image,
+    payment_link: r.payment_link,
+    instructions: r.instructions,
+    updated_at: r.updated_at,
+  }));
+}
+
+app.get('/api/payments/public', (_req, res) => {
+  res.json({ methods: getPublicPaymentMethods() });
+});
+
+app.get('/api/admin/payments', requireAdmin, requireMasterAdmin('BLOCKED_PAYMENTS_VIEW'), (_req, res) => {
+  res.json({ methods: getAdminPaymentMethods() });
+});
+
+app.patch('/api/admin/payments/:provider', requireAdmin, requireMasterAdmin('BLOCKED_PAYMENT_EDIT'), (req, res) => {
+  const provider = String(req.params.provider || '').trim();
+  const ex = db.prepare('SELECT * FROM payment_settings WHERE provider = ?').get(provider);
+  if (!ex) return res.status(404).json({ error: 'Payment provider not found.' });
+
+  const b = req.body;
+  const enabled = b.enabled !== undefined ? (b.enabled ? 1 : 0) : ex.enabled;
+  const label = b.label !== undefined ? String(b.label).trim() : ex.label;
+  const mode = b.mode !== undefined ? String(b.mode).trim() : ex.mode;
+  const publicKey = b.public_key !== undefined ? String(b.public_key).trim() : ex.public_key;
+  const secretKey = b.secret_key && String(b.secret_key).trim() ? String(b.secret_key).trim() : ex.secret_key;
+  const upiId = b.upi_id !== undefined ? String(b.upi_id).trim() : ex.upi_id;
+  const qrImage = b.qr_image !== undefined ? String(b.qr_image).trim() : ex.qr_image;
+  const paymentLink = b.payment_link !== undefined ? String(b.payment_link).trim() : ex.payment_link;
+  const instructions = b.instructions !== undefined ? String(b.instructions).trim() : ex.instructions;
+
+  db.prepare(`
+    UPDATE payment_settings
+    SET label=?, enabled=?, mode=?, public_key=?, secret_key=?, upi_id=?, qr_image=?, payment_link=?, instructions=?, updated_at=datetime('now')
+    WHERE provider=?
+  `).run(label, enabled, mode, publicKey, secretKey, upiId, qrImage, paymentLink, instructions, provider);
+
+  logAudit({
+    actor: req.user,
+    action: 'PAYMENT_CONFIG_UPDATED',
+    targetType: 'payment',
+    targetId: provider,
+    details: `${label} set ${enabled ? 'ON' : 'OFF'} (${mode}).${b.secret_key ? ' Secret key updated.' : ''}`,
+  });
+
+  const pub = getPublicPaymentMethods();
+  broadcastPublic('payments_updated', { methods: pub });
+  broadcastAdmin('payments_updated', { methods: pub });
+  res.json({ methods: getAdminPaymentMethods(), public_methods: pub });
+});
+
+// ============================================================
+// MULTI-LEVEL ADMIN RBAC (Master Admin ONLY can manage admins!)
+// ============================================================
+app.get('/api/admins', requireAdmin, (_req, res) => {
+  const rows = db.prepare(`
+    SELECT * FROM users
+    WHERE role IN ('master_admin', 'sub_admin')
+    ORDER BY CASE role WHEN 'master_admin' THEN 0 ELSE 1 END, id ASC
+  `).all();
+  res.json({ admins: rows.map(sanitizeUser) });
+});
+
+app.post('/api/admins', requireAdmin, requireMasterAdmin('BLOCKED_ADMIN_CREATE'), (req, res) => {
+  const name = String(req.body.name || '').trim();
+  const email = req.body.email ? String(req.body.email).trim().toLowerCase() : null;
+  const phone = req.body.phone ? String(req.body.phone).replace(/\D/g, '') : null;
+  const password = String(req.body.password || 'Admin@123');
+  const photo = String(req.body.photo || '').trim();
+  const bio = String(req.body.bio || '').trim();
+  const roleTitle = String(req.body.role_title || 'Sub-Admin').trim();
+  const responsibilities = String(req.body.responsibilities || '').trim();
+  const permissions = Array.isArray(req.body.permissions) ? req.body.permissions : ['places'];
+  const assignedFaiths = Array.isArray(req.body.assigned_faiths) ? req.body.assigned_faiths : ['all'];
+
+  if (!name || (!email && !phone)) {
+    return res.status(400).json({ error: 'Name and email or phone are required.' });
+  }
+  try {
+    const info = db.prepare(`
+      INSERT INTO users (name, email, phone, password_hash, role, status, photo, bio, role_title, responsibilities, permissions_json, assigned_faiths_json)
+      VALUES (?, ?, ?, ?, 'sub_admin', 'active', ?, ?, ?, ?, ?, ?)
+    `).run(
+      name,
+      email,
+      phone,
+      hashPassword(password),
+      photo,
+      bio,
+      roleTitle,
+      responsibilities,
+      JSON.stringify(permissions),
+      JSON.stringify(assignedFaiths)
+    );
+    const created = sanitizeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid));
+    logAudit({
+      actor: req.user,
+      action: 'ADMIN_CREATED',
+      targetType: 'admin',
+      targetId: created.id,
+      details: `Master Admin created sub-admin ${created.name} (${created.role_title}).`,
+    });
+    res.status(201).json({ admin: created });
+  } catch (err) {
+    if (String(err.message).includes('UNIQUE')) {
+      return res.status(409).json({ error: 'Email or phone already in use.' });
+    }
+    res.status(500).json({ error: 'Could not create sub-admin.' });
+  }
+});
+
+app.patch('/api/admins/:id', requireAdmin, requireMasterAdmin('BLOCKED_ADMIN_EDIT'), (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare(`SELECT * FROM users WHERE id = ? AND role IN ('master_admin','sub_admin')`).get(id);
+  if (!existing) return res.status(404).json({ error: 'Admin profile not found.' });
+
+  const name = req.body.name !== undefined ? String(req.body.name).trim() : existing.name;
+  const email = req.body.email !== undefined ? (String(req.body.email).trim().toLowerCase() || null) : existing.email;
+  const phone = req.body.phone !== undefined ? (String(req.body.phone).replace(/\D/g, '') || null) : existing.phone;
+  const photo = req.body.photo !== undefined ? String(req.body.photo).trim() : existing.photo;
+  const bio = req.body.bio !== undefined ? String(req.body.bio).trim() : existing.bio;
+  const roleTitle = req.body.role_title !== undefined ? String(req.body.role_title).trim() : existing.role_title;
+  const responsibilities = req.body.responsibilities !== undefined ? String(req.body.responsibilities).trim() : existing.responsibilities;
+  const status = req.body.status && ['active', 'suspended'].includes(req.body.status) && existing.role !== 'master_admin'
+    ? req.body.status
+    : existing.status;
+  const permissionsJson = Array.isArray(req.body.permissions) && existing.role !== 'master_admin'
+    ? JSON.stringify(req.body.permissions)
+    : existing.permissions_json;
+  const assignedFaithsJson = Array.isArray(req.body.assigned_faiths)
+    ? JSON.stringify(req.body.assigned_faiths)
+    : existing.assigned_faiths_json;
+  const bumpTv = status === 'suspended' ? existing.token_version + 1 : existing.token_version;
+
+  try {
+    db.prepare(`
+      UPDATE users
+      SET name=?, email=?, phone=?, photo=?, bio=?, role_title=?, responsibilities=?, status=?, permissions_json=?, assigned_faiths_json=?, token_version=?, updated_at=datetime('now')
+      WHERE id=?
+    `).run(name, email, phone, photo, bio, roleTitle, responsibilities, status, permissionsJson, assignedFaithsJson, bumpTv, id);
+
+    if (req.body.password && String(req.body.password).length >= 6) {
+      db.prepare('UPDATE users SET password_hash=?, token_version=token_version+1 WHERE id=?').run(hashPassword(req.body.password), id);
+    }
+
+    const updated = sanitizeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id));
+    logAudit({
+      actor: req.user,
+      action: 'ADMIN_PROFILE_UPDATED',
+      targetType: 'admin',
+      targetId: id,
+      details: `Updated profile/settings for ${updated.name} (${updated.role_title}).`,
+    });
+    res.json({ admin: updated });
+  } catch (err) {
+    if (String(err.message).includes('UNIQUE')) {
+      return res.status(409).json({ error: 'Email or phone already in use by another account.' });
+    }
+    res.status(500).json({ error: 'Could not update admin profile.' });
+  }
+});
+
+app.delete('/api/admins/:id', requireAdmin, requireMasterAdmin('BLOCKED_ADMIN_DELETE'), (req, res) => {
+  const id = Number(req.params.id);
+  const target = db.prepare(`SELECT * FROM users WHERE id = ? AND role IN ('master_admin','sub_admin')`).get(id);
+  if (!target) return res.status(404).json({ error: 'Admin account not found.' });
+  if (target.role === 'master_admin' || target.id === req.user.id) {
+    return res.status(400).json({ error: 'The Master Admin account cannot be removed.' });
+  }
+  db.prepare('DELETE FROM users WHERE id = ?').run(id);
+  logAudit({
+    actor: req.user,
+    action: 'ADMIN_DELETED',
+    targetType: 'admin',
+    targetId: id,
+    details: `Master Admin removed sub-admin ${target.name} (${target.email || target.phone}).`,
+  });
+  res.json({ deleted: true, id });
+});
+
+app.get('/api/audit-logs', requireAdmin, (req, res) => {
+  const isMaster = req.user.role === 'master_admin';
+  const rows = isMaster
+    ? db.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 120').all()
+    : db.prepare('SELECT * FROM audit_logs WHERE actor_id = ? ORDER BY id DESC LIMIT 40').all(req.user.id);
+  res.json({ logs: rows });
+});
+
+// ============================================================
+// ADMIN CRUD: PLACES
+// ============================================================
+app.get('/api/admin/places', requireAdmin, (_req, res) => {
+  res.json({ places: db.prepare('SELECT * FROM places ORDER BY religion, id DESC').all() });
+});
+
+const ALLOWED_FONTS = ['Plus Jakarta Sans', 'Fraunces', 'Playfair Display', 'Lora', 'Poppins', 'Cinzel', 'Noto Sans Devanagari'];
+
+app.post('/api/admin/places', requireAdmin, requirePerm('places'), (req, res) => {
+  const b = req.body;
+  if (!VALID_RELIGIONS.includes(b.religion) || !b.name) {
+    return res.status(400).json({ error: 'Valid religion and name are required.' });
+  }
+  const font = ALLOWED_FONTS.includes(b.desc_font) ? b.desc_font : 'Plus Jakarta Sans';
+  const info = db.prepare(`
+    INSERT INTO places (religion, name, lat, lng, desc, desc_font, event_name, event_time, duration_min, guide_name, address, image)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(b.religion, b.name, Number(b.lat || 28.55), Number(b.lng || 77.20), b.desc || '', font, b.event_name || 'Prayer', b.event_time || '18:30', Number(b.duration_min || 30), b.guide_name || '', b.address || '', b.image || `/assets/${b.religion === 'hindu' ? 'temple' : b.religion === 'muslim' ? 'mosque' : b.religion === 'sikh' ? 'gurudwara' : 'church'}.jpg`);
+  logAudit({ actor: req.user, action: 'PLACE_CREATED', targetType: 'place', targetId: info.lastInsertRowid, details: `Added ${b.name} (${b.religion}).` });
+  res.status(201).json({ place: db.prepare('SELECT * FROM places WHERE id = ?').get(info.lastInsertRowid) });
+});
+
+app.patch('/api/admin/places/:id', requireAdmin, requirePerm('places'), (req, res) => {
+  const id = Number(req.params.id);
+  const ex = db.prepare('SELECT * FROM places WHERE id = ?').get(id);
+  if (!ex) return res.status(404).json({ error: 'Place not found.' });
+  const b = req.body;
+  const font = b.desc_font && ALLOWED_FONTS.includes(b.desc_font) ? b.desc_font : (ex.desc_font || 'Plus Jakarta Sans');
+  db.prepare(`
+    UPDATE places SET religion=?, name=?, lat=?, lng=?, desc=?, desc_font=?, event_name=?, event_time=?, duration_min=?, guide_name=?, address=?, image=?
+    WHERE id=?
+  `).run(
+    VALID_RELIGIONS.includes(b.religion) ? b.religion : ex.religion,
+    b.name ?? ex.name,
+    b.lat !== undefined ? Number(b.lat) : ex.lat,
+    b.lng !== undefined ? Number(b.lng) : ex.lng,
+    b.desc ?? ex.desc,
+    font,
+    b.event_name ?? ex.event_name,
+    b.event_time ?? ex.event_time,
+    b.duration_min !== undefined ? Number(b.duration_min) : ex.duration_min,
+    b.guide_name ?? ex.guide_name,
+    b.address ?? ex.address,
+    b.image ?? ex.image,
+    id
+  );
+  logAudit({ actor: req.user, action: 'PLACE_UPDATED', targetType: 'place', targetId: id, details: `Updated place ${b.name ?? ex.name}.` });
+  res.json({ place: db.prepare('SELECT * FROM places WHERE id = ?').get(id) });
+});
+
+app.delete('/api/admin/places/:id', requireAdmin, requirePerm('places'), (req, res) => {
+  const id = Number(req.params.id);
+  db.prepare('DELETE FROM places WHERE id = ?').run(id);
+  logAudit({ actor: req.user, action: 'PLACE_DELETED', targetType: 'place', targetId: id, details: `Removed place #${id}.` });
+  res.json({ deleted: true });
+});
+
+// ============================================================
+// ADMIN CRUD: CLERGY (Pandit Ji / Maulana / Granthi / Pastor)
+// ============================================================
+app.get('/api/admin/clergy', requireAdmin, (_req, res) => {
+  res.json({ clergy: getClergyWithRatings() });
+});
+
+app.post('/api/admin/clergy', requireAdmin, requirePerm('clergy'), (req, res) => {
+  const b = req.body;
+  if (!VALID_RELIGIONS.includes(b.religion) || !b.name) {
+    return res.status(400).json({ error: 'Valid religion and name are required.' });
+  }
+  const info = db.prepare(`
+    INSERT INTO clergy (religion, name, title, exp_years, specialties, lat, lng, radius_km, verified, languages, photo, bio)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    b.religion,
+    b.name,
+    b.title || '',
+    Number(b.exp_years || 1),
+    b.specialties || '',
+    Number(b.lat || 28.55),
+    Number(b.lng || 77.20),
+    Number(b.radius_km || 15),
+    b.verified === false ? 0 : 1,
+    b.languages || 'Hindi, English',
+    b.photo || '/assets/admin_master.jpg',
+    b.bio || ''
+  );
+  logAudit({ actor: req.user, action: 'CLERGY_CREATED', targetType: 'clergy', targetId: info.lastInsertRowid, details: `Added profile ${b.name} (${b.religion}).` });
+  res.status(201).json({ clergy: getClergyWithRatings('WHERE id = ?', [info.lastInsertRowid])[0] });
+});
+
+app.patch('/api/admin/clergy/:id', requireAdmin, requirePerm('clergy'), (req, res) => {
+  const id = Number(req.params.id);
+  const ex = db.prepare('SELECT * FROM clergy WHERE id = ?').get(id);
+  if (!ex) return res.status(404).json({ error: 'Clergy profile not found.' });
+  const b = req.body;
+  db.prepare(`
+    UPDATE clergy SET religion=?, name=?, title=?, exp_years=?, specialties=?, lat=?, lng=?, radius_km=?, verified=?, languages=?, photo=?, bio=?
+    WHERE id=?
+  `).run(
+    VALID_RELIGIONS.includes(b.religion) ? b.religion : ex.religion,
+    b.name ?? ex.name,
+    b.title ?? ex.title,
+    b.exp_years !== undefined ? Number(b.exp_years) : ex.exp_years,
+    b.specialties ?? ex.specialties,
+    b.lat !== undefined ? Number(b.lat) : ex.lat,
+    b.lng !== undefined ? Number(b.lng) : ex.lng,
+    b.radius_km !== undefined ? Number(b.radius_km) : ex.radius_km,
+    b.verified !== undefined ? (b.verified ? 1 : 0) : ex.verified,
+    b.languages ?? ex.languages,
+    b.photo ?? ex.photo,
+    b.bio ?? ex.bio,
+    id
+  );
+  logAudit({ actor: req.user, action: 'CLERGY_UPDATED', targetType: 'clergy', targetId: id, details: `Updated profile ${b.name ?? ex.name}.` });
+  res.json({ clergy: getClergyWithRatings('WHERE id = ?', [id])[0] });
+});
+
+app.delete('/api/admin/clergy/:id', requireAdmin, requirePerm('clergy'), (req, res) => {
+  const id = Number(req.params.id);
+  db.prepare('DELETE FROM clergy WHERE id = ?').run(id);
+  logAudit({ actor: req.user, action: 'CLERGY_DELETED', targetType: 'clergy', targetId: id, details: `Removed clergy #${id}.` });
+  res.json({ deleted: true });
+});
+
+// ============================================================
+// ADMIN CRUD: E-COMMERCE ESSENTIALS (Flipkart-style Multi-Quality)
+// ============================================================
+function normalizeVariants(inputVariants, fallbackPrice, fallbackMrp, fallbackUnit, fallbackStock) {
+  if (Array.isArray(inputVariants) && inputVariants.length) {
+    return inputVariants
+      .filter((v) => v && (v.quality || v.label) && Number(v.price) > 0)
+      .map((v, idx) => ({
+        id: v.id ? String(v.id) : `v${idx + 1}`,
+        quality: String(v.quality || 'Standard').trim(),
+        label: String(v.label || '1 pack').trim(),
+        price: Number(v.price),
+        mrp: Number(v.mrp || Math.round(Number(v.price) * 1.25)),
+        stock: Number(v.stock ?? 20),
+      }));
+  }
+  return [{
+    id: 'std',
+    quality: 'Standard',
+    label: fallbackUnit || '1 pack',
+    price: Number(fallbackPrice || 100),
+    mrp: Number(fallbackMrp || Math.round(Number(fallbackPrice || 100) * 1.25)),
+    stock: Number(fallbackStock ?? 20),
+  }];
+}
+
+app.get('/api/admin/essentials', requireAdmin, (_req, res) => {
+  const rows = db.prepare('SELECT * FROM essentials ORDER BY religion, id DESC').all();
+  res.json({ essentials: rows.map(formatEssential) });
+});
+
+app.post('/api/admin/essentials', requireAdmin, requirePerm('essentials'), (req, res) => {
+  const b = req.body;
+  if (!VALID_RELIGIONS.includes(b.religion) || !b.name) {
+    return res.status(400).json({ error: 'Valid religion and product name are required.' });
+  }
+  const variants = normalizeVariants(b.variants, b.price, b.mrp, b.unit, b.stock);
+  const first = variants[0];
+  const info = db.prepare(`
+    INSERT INTO essentials (religion, name, category, price, mrp, unit, desc, highlights, image, stock, variants_json)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    b.religion,
+    b.name,
+    b.category || 'Essentials',
+    first.price,
+    first.mrp,
+    first.label,
+    b.desc || '',
+    b.highlights || '',
+    b.image || '/assets/essentials.jpg',
+    variants.reduce((acc, v) => acc + Number(v.stock || 0), 0),
+    JSON.stringify(variants)
+  );
+  logAudit({ actor: req.user, action: 'PRODUCT_CREATED', targetType: 'essential', targetId: info.lastInsertRowid, details: `Listed product ${b.name} with ${variants.length} quality variant(s).` });
+  res.status(201).json({ essential: formatEssential(db.prepare('SELECT * FROM essentials WHERE id = ?').get(info.lastInsertRowid)) });
+});
+
+app.patch('/api/admin/essentials/:id', requireAdmin, requirePerm('essentials'), (req, res) => {
+  const id = Number(req.params.id);
+  const ex = db.prepare('SELECT * FROM essentials WHERE id = ?').get(id);
+  if (!ex) return res.status(404).json({ error: 'Product not found.' });
+  const b = req.body;
+  const variants = b.variants
+    ? normalizeVariants(b.variants, b.price ?? ex.price, b.mrp ?? ex.mrp, b.unit ?? ex.unit, b.stock ?? ex.stock)
+    : safeParseJSON(ex.variants_json, []);
+  const first = variants[0] || { price: ex.price, mrp: ex.mrp, label: ex.unit };
+  const totalStock = variants.reduce((acc, v) => acc + Number(v.stock || 0), 0);
+
+  db.prepare(`
+    UPDATE essentials SET religion=?, name=?, category=?, price=?, mrp=?, unit=?, desc=?, highlights=?, image=?, stock=?, variants_json=?
+    WHERE id=?
+  `).run(
+    VALID_RELIGIONS.includes(b.religion) ? b.religion : ex.religion,
+    b.name ?? ex.name,
+    b.category ?? ex.category,
+    first.price,
+    first.mrp,
+    first.label,
+    b.desc ?? ex.desc,
+    b.highlights ?? ex.highlights,
+    b.image ?? ex.image,
+    totalStock,
+    JSON.stringify(variants),
+    id
+  );
+  logAudit({ actor: req.user, action: 'PRODUCT_UPDATED', targetType: 'essential', targetId: id, details: `Updated product ${b.name ?? ex.name}.` });
+  res.json({ essential: formatEssential(db.prepare('SELECT * FROM essentials WHERE id = ?').get(id)) });
+});
+
+app.delete('/api/admin/essentials/:id', requireAdmin, requirePerm('essentials'), (req, res) => {
+  const id = Number(req.params.id);
+  db.prepare('DELETE FROM essentials WHERE id = ?').run(id);
+  logAudit({ actor: req.user, action: 'PRODUCT_DELETED', targetType: 'essential', targetId: id, details: `Removed product #${id}.` });
+  res.json({ deleted: true });
+});
+
+// ============================================================
+// ADMIN CRUD: SERVICES, BOOKINGS, ORDERS
+// ============================================================
+app.get('/api/admin/services', requireAdmin, (_req, res) => {
+  res.json({ services: db.prepare('SELECT * FROM services ORDER BY religion, id DESC').all() });
+});
+
+app.post('/api/admin/services', requireAdmin, requirePerm('services'), (req, res) => {
+  const b = req.body;
+  if (!VALID_RELIGIONS.includes(b.religion) || !b.name) {
+    return res.status(400).json({ error: 'Valid religion and service name required.' });
+  }
+  const info = db.prepare(`
+    INSERT INTO services (religion, name, est_price, duration_label, items, desc)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(b.religion, b.name, Number(b.est_price || 1500), b.duration_label || '1.5 hrs', b.items || '', b.desc || '');
+  res.status(201).json({ service: db.prepare('SELECT * FROM services WHERE id = ?').get(info.lastInsertRowid) });
+});
+
+app.delete('/api/admin/services/:id', requireAdmin, requirePerm('services'), (req, res) => {
+  db.prepare('DELETE FROM services WHERE id = ?').run(Number(req.params.id));
+  res.json({ deleted: true });
+});
+
+app.get('/api/admin/bookings', requireAdmin, (_req, res) => {
+  res.json({ bookings: db.prepare('SELECT * FROM bookings ORDER BY id DESC').all() });
+});
+
+app.patch('/api/admin/bookings/:id', requireAdmin, requirePerm('bookings'), (req, res) => {
+  const status = ['confirmed', 'completed', 'cancelled', 'pending'].includes(req.body.status) ? req.body.status : 'confirmed';
+  db.prepare('UPDATE bookings SET status = ? WHERE id = ?').run(status, Number(req.params.id));
+  logAudit({ actor: req.user, action: 'BOOKING_STATUS', targetType: 'booking', targetId: req.params.id, details: `Marked booking #${req.params.id} as ${status}.` });
+  res.json({ booking: db.prepare('SELECT * FROM bookings WHERE id = ?').get(Number(req.params.id)) });
+});
+
+app.get('/api/admin/orders', requireAdmin, (_req, res) => {
+  const rows = db.prepare('SELECT * FROM orders ORDER BY id DESC').all();
+  res.json({ orders: rows.map((o) => ({ ...o, items: safeParseJSON(o.items_json, []) })) });
+});
+
+app.patch('/api/admin/orders/:id', requireAdmin, requirePerm('orders'), (req, res) => {
+  const status = ['placed', 'packed', 'shipped', 'delivered', 'cancelled'].includes(req.body.status) ? req.body.status : 'placed';
+  db.prepare('UPDATE orders SET status = ? WHERE id = ?').run(status, Number(req.params.id));
+  logAudit({ actor: req.user, action: 'ORDER_STATUS', targetType: 'order', targetId: req.params.id, details: `Updated order #${req.params.id} to ${status}.` });
+  res.json({ ok: true });
+});
+
+app.get('/api/admin/coupons', requireAdmin, (_req, res) => {
+  res.json({ coupons: db.prepare('SELECT * FROM coupons ORDER BY id DESC LIMIT 100').all() });
+});
+
+// Express 5 error handler
+app.use((err, _req, res, _next) => {
+  console.error(err);
+  res.status(400).json({ error: err.message || 'Request failed.' });
+});
+
+// Express 5 SPA fallback (non-API)
+app.use((req, res) => {
+  if (req.path.startsWith('/api/')) {
+    return res.status(404).json({ error: 'API endpoint not found.' });
+  }
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`FaithConnect server running at http://localhost:${PORT}`);
+});

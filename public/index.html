@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FaithConnect — Multi-Faith Sacred Spaces, Clergy, Samagri & Seva</title>
+  <meta name="description" content="FaithConnect unites Hindu, Muslim, Sikh, and Christian worship spaces, live timings, verified clergy bookings, community feed, multi-quality essentials, payment gateways, and secure multi-level administration.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Lora:ital,wght@0,400;0,600;1,400&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body data-faith="hindu">
+  <div id="toast-container" aria-live="polite"></div>
+
+  <!-- AUTH OVERLAY (No OTP: Verification Link + Password + Verified Email Reset) -->
+  <div id="auth-screen" class="screen-overlay hidden">
+    <div class="auth-shell">
+      <div class="auth-visual">
+        <div class="brand-lockup light">
+          <span class="brand-mark">FC</span>
+          <div>
+            <strong>FaithConnect</strong>
+            <small>One Platform · Four Sacred Traditions</small>
+          </div>
+        </div>
+        <h1>Peaceful worship, trusted guides, and pure essentials — personalized to your faith.</h1>
+        <p class="auth-sub">Enter your name, phone number, and email to receive a one-tap verification link, set your password, and step right into your personalized space.</p>
+        <div class="auth-mosaic">
+          <img src="/assets/temple.jpg" alt="Temple courtyard">
+          <img src="/assets/mosque.jpg" alt="Mosque courtyard">
+          <img src="/assets/gurudwara.jpg" alt="Gurudwara sarovar">
+          <img src="/assets/church.jpg" alt="Church courtyard">
+        </div>
+      </div>
+
+      <div class="auth-panel">
+        <div class="auth-tabs" role="tablist">
+          <button class="auth-tab active" data-auth-mode="verify" id="tab-auth-verify">New Account</button>
+          <button class="auth-tab" data-auth-mode="password" id="tab-auth-password">Password Login</button>
+          <button class="auth-tab" data-auth-mode="forgot" id="tab-auth-forgot">Forgot Password</button>
+        </div>
+
+        <!-- Step 1: No-OTP Email Verification Link -->
+        <form id="form-send-verify" class="auth-form">
+          <h2>Verify & Get Started</h2>
+          <p class="muted">No OTP needed. We send a one-tap verification link so you can verify and create your password.</p>
+          <label>Full Name
+            <input type="text" id="verify-name" placeholder="Your full name" required>
+          </label>
+          <label>Phone Number
+            <input type="tel" id="verify-phone" placeholder="10-digit mobile number" required>
+          </label>
+          <label>Email Address
+            <input type="email" id="verify-email" placeholder="you@example.com" required>
+          </label>
+          <button type="submit" class="btn btn-primary btn-block">Send Verification Link</button>
+          <div id="verify-link-preview" class="info-banner hidden"></div>
+        </form>
+
+        <!-- Returning Password Login (clean & discreet — no admin buttons!) -->
+        <form id="form-login-password" class="auth-form hidden">
+          <h2>Sign In</h2>
+          <p class="muted">Enter your registered email or phone number and password.</p>
+          <label>Email or Phone Number
+            <input type="text" id="login-identifier" placeholder="you@example.com or 9876543210" required>
+          </label>
+          <label>Password
+            <input type="password" id="login-password" placeholder="Enter your password" required>
+          </label>
+          <button type="submit" class="btn btn-primary btn-block">Sign In</button>
+          <button type="button" class="link-inline" id="btn-go-forgot">Forgot password? Reset via verified email</button>
+        </form>
+
+        <!-- Forgot Password via Verified Email Link -->
+        <form id="form-forgot-password" class="auth-form hidden">
+          <h2>Reset Password</h2>
+          <p class="muted">Enter your verified email address to receive a password reset link.</p>
+          <label>Verified Email Address
+            <input type="email" id="forgot-email" placeholder="you@example.com" required>
+          </label>
+          <button type="submit" class="btn btn-primary btn-block">Send Reset Link</button>
+          <div id="reset-link-preview" class="info-banner hidden"></div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- RELIGION ONBOARDING SCREEN -->
+  <div id="religion-screen" class="screen-overlay hidden">
+    <div class="religion-shell">
+      <div class="brand-lockup center">
+        <span class="brand-mark">FC</span>
+        <div>
+          <strong>FaithConnect</strong>
+          <small>Choose your tradition to personalize the experience</small>
+        </div>
+      </div>
+      <h1>Which tradition would you like to explore?</h1>
+      <p class="muted center-text">Your places, live prayer timings, verified guides, community feed, packages, and essentials store will adapt immediately.</p>
+      <div class="faith-grid">
+        <button class="faith-card" data-select-faith="hindu" id="pick-hindu">
+          <img src="/assets/temple.jpg" alt="Hindu temple">
+          <div class="faith-card-body">
+            <span class="faith-tag">Pooja Seva · पूजा सेवा</span>
+            <h3>Hindu</h3>
+            <p>Close temples, live aarti countdown, verified Pandit Ji, puja kits & samagri.</p>
+          </div>
+        </button>
+        <button class="faith-card" data-select-faith="muslim" id="pick-muslim">
+          <img src="/assets/mosque.jpg" alt="Mosque courtyard">
+          <div class="faith-card-body">
+            <span class="faith-tag">Ibadat & Namaz Seva · इबादत सेवा</span>
+            <h3>Muslim</h3>
+            <p>Nearby mosques, live namaz schedule, Maulana/Imam booking & essentials.</p>
+          </div>
+        </button>
+        <button class="faith-card" data-select-faith="sikh" id="pick-sikh">
+          <img src="/assets/gurudwara.jpg" alt="Sikh Gurudwara">
+          <div class="faith-card-body">
+            <span class="faith-tag">Paath & Seva · पाठ सेवा</span>
+            <h3>Sikh</h3>
+            <p>Nearby gurudwaras, live kirtan timings, Granthi Ji booking & Rumala kits.</p>
+          </div>
+        </button>
+        <button class="faith-card" data-select-faith="christian" id="pick-christian">
+          <img src="/assets/church.jpg" alt="Christian church">
+          <div class="faith-card-body">
+            <span class="faith-tag">Prayer & Church Seva · प्रार्थना सेवा</span>
+            <h3>Christian</h3>
+            <p>Nearby churches, mass & vespers schedule, Pastor/Priest booking & candles.</p>
+          </div>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN APP -->
+  <div id="app-shell" class="hidden">
+    <div class="utility-bar">
+      <span id="utility-faith-label">FaithConnect · Pooja Seva</span>
+      <div class="utility-actions">
+        <span id="location-pill">Locating...</span>
+        <button type="button" class="link-pill" id="btn-prayer-alerts" data-feature="feature_notifications">Alerts: Off</button>
+        <button type="button" class="link-pill" id="btn-lang-toggle" aria-label="Toggle language">हिं / EN</button>
+        <button type="button" class="link-pill" id="btn-switch-faith">Switch Faith</button>
+      </div>
+    </div>
+
+    <header class="main-header">
+      <div class="header-inner">
+        <a href="#places" class="brand-lockup" id="nav-brand-link">
+          <span class="brand-mark">FC</span>
+          <div>
+            <strong>FaithConnect</strong>
+            <small id="brand-subtitle">Pooja Seva</small>
+          </div>
+        </a>
+
+        <nav class="main-nav" aria-label="Primary navigation">
+          <button class="nav-btn active" data-tab="places" id="nav-places">Close Temples</button>
+          <button class="nav-btn" data-tab="clergy" id="nav-clergy">Pandit Ji</button>
+          <button class="nav-btn" data-tab="store" id="nav-store" data-feature="feature_store">Pooja Samagri</button>
+          <button class="nav-btn" data-tab="services" id="nav-services">Packages</button>
+          <button class="nav-btn" data-tab="community" id="nav-community" data-feature="feature_community">Community</button>
+          <button class="nav-btn" data-tab="account" id="nav-account">My Orders</button>
+          <button class="nav-btn" data-tab="team" id="nav-team">Team</button>
+          <button class="nav-btn admin-nav-btn hidden" data-tab="admin" id="nav-admin">Admin</button>
+        </nav>
+
+        <div class="header-right">
+          <button class="icon-btn" id="btn-open-cart" data-feature="feature_store" aria-label="Open cart">
+            <span>Cart</span>
+            <span class="cart-badge" id="cart-count">0</span>
+          </button>
+          <button class="user-pill" id="btn-user-menu">
+            <span id="header-user-name">Guest</span>
+          </button>
+          <button class="btn btn-ghost btn-sm" id="btn-logout">Logout</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="page-container">
+      <!-- CLOSE TEMPLES / PLACES -->
+      <section id="tab-places" class="tab-section active">
+        <div class="section-hero">
+          <div class="hero-copy">
+            <h1 id="places-heading">Close Temples & Live Aarti</h1>
+            <p id="places-subtitle">Find peaceful verified spaces near you with live countdown timings and check-in coupon rewards.</p>
+          </div>
+          <div class="hero-meta">
+            <div class="stat-mini">
+              <strong id="places-count">0</strong>
+              <span>Verified Spaces</span>
+            </div>
+            <div class="stat-mini" data-feature="feature_coupons">
+              <strong id="coupons-count">0</strong>
+              <span>Active Coupons</span>
+            </div>
+          </div>
+        </div>
+        <div class="map-card"><div id="map"></div></div>
+        <div class="cards-grid" id="places-grid"></div>
+      </section>
+
+      <!-- PANDIT JI / CLERGY DIRECTORY -->
+      <section id="tab-clergy" class="tab-section">
+        <div class="section-head">
+          <div>
+            <h1 id="clergy-heading">Verified Pandit Ji</h1>
+            <p id="clergy-subtitle">Explore profiles with experience, specialties, distance availability, and customer ratings.</p>
+          </div>
+          <div class="search-with-mic">
+            <input type="search" id="clergy-search" class="search-input" placeholder="Search name or specialty...">
+            <button type="button" class="mic-btn" data-voice-target="clergy-search" data-feature="feature_voice_search" title="Voice Search (Hindi/English)">Mic</button>
+          </div>
+        </div>
+        <div class="cards-grid clergy-grid" id="clergy-grid"></div>
+      </section>
+
+      <!-- FLIPKART-STYLE E-COMMERCE STORE -->
+      <section id="tab-store" class="tab-section" data-feature="feature_store">
+        <div class="section-head">
+          <div>
+            <h1 id="store-heading">Pooja Samagri Store</h1>
+            <p id="store-subtitle">Pick quality tiers, compare packs, add to cart, or buy now with check-in coupon discounts.</p>
+          </div>
+          <div class="search-with-mic">
+            <input type="search" id="store-search" class="search-input" placeholder="Search samagri, kits, brassware...">
+            <button type="button" class="mic-btn" data-voice-target="store-search" data-feature="feature_voice_search" title="Voice Search (Hindi/English)">Mic</button>
+          </div>
+        </div>
+        <div class="filter-bar" id="store-categories"></div>
+        <div class="cards-grid store-grid" id="store-grid"></div>
+      </section>
+
+      <!-- CEREMONY PACKAGES -->
+      <section id="tab-services" class="tab-section">
+        <div class="section-head">
+          <div>
+            <h1 id="services-heading">Ceremony Packages</h1>
+            <p id="services-subtitle">Transparent estimated offerings, duration, and complete required item checklists.</p>
+          </div>
+        </div>
+        <div class="cards-grid" id="services-grid"></div>
+      </section>
+
+      <!-- COMMUNITY FEED (Toggleable ON/OFF globally!) -->
+      <section id="tab-community" class="tab-section" data-feature="feature_community">
+        <div class="section-head">
+          <div>
+            <h1>Community Feed & Updates</h1>
+            <p class="muted">Announcements, upcoming gatherings, and peaceful reflections for your tradition.</p>
+          </div>
+          <div class="search-with-mic">
+            <input type="search" id="community-search" class="search-input" placeholder="Search posts...">
+            <button type="button" class="mic-btn" data-voice-target="community-search" data-feature="feature_voice_search" title="Voice Search (Hindi/English)">Mic</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-new-post">+ Share Post</button>
+          </div>
+        </div>
+        <div class="cards-grid" id="community-grid"></div>
+      </section>
+
+      <!-- MY BOOKINGS, ORDERS & COUPONS -->
+      <section id="tab-account" class="tab-section">
+        <div class="section-head">
+          <div>
+            <h1>My Bookings, Orders & Coupons</h1>
+            <p class="muted">Track your ceremony bookings, leave ratings after completion, check order delivery, and copy reward coupons.</p>
+          </div>
+        </div>
+        <div class="account-grid">
+          <div class="panel-card">
+            <h2>My Ceremony Bookings</h2>
+            <div id="my-bookings-list"></div>
+          </div>
+          <div class="panel-card">
+            <h2>My Orders</h2>
+            <div id="my-orders-list"></div>
+          </div>
+          <div class="panel-card full-span" data-feature="feature_coupons">
+            <h2>My Check-In Reward Coupons</h2>
+            <div id="my-coupons-list" class="coupon-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PUBLIC LEADERSHIP / ADMIN PROFILES -->
+      <section id="tab-team" class="tab-section">
+        <div class="section-head">
+          <div>
+            <h1>Platform Leadership & Guardians</h1>
+            <p class="muted">Meet the Master Admin and dedicated Sub-Admins looking after verified sacred spaces, clergy, and essentials.</p>
+          </div>
+        </div>
+        <div class="cards-grid team-grid" id="public-team-grid"></div>
+      </section>
+
+      <!-- MULTI-LEVEL ADMIN PANEL -->
+      <section id="tab-admin" class="tab-section">
+        <div class="section-head">
+          <div>
+            <h1>Admin Control Center</h1>
+            <p class="muted" id="admin-role-banner">Role-based access control active.</p>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <span class="live-pill" id="admin-live-pill"><span class="live-dot"></span>Live Sync</span>
+            <span class="role-badge" id="admin-role-badge">Admin</span>
+          </div>
+        </div>
+
+        <div class="admin-tabs" role="tablist">
+          <button class="admin-tab active" data-admin-tab="overview">Overview</button>
+          <button class="admin-tab" data-admin-tab="customers">Customers (Live)</button>
+          <button class="admin-tab" data-admin-tab="features">Features ON/OFF</button>
+          <button class="admin-tab" data-admin-tab="payments">Payments & QR</button>
+          <button class="admin-tab" data-admin-tab="admins">Admin Team</button>
+          <button class="admin-tab" data-admin-tab="products">Products</button>
+          <button class="admin-tab" data-admin-tab="clergy">Pandit Ji</button>
+          <button class="admin-tab" data-admin-tab="places">Places</button>
+          <button class="admin-tab" data-admin-tab="orders">Bookings & Orders</button>
+          <button class="admin-tab" data-admin-tab="audit">Audit Log</button>
+        </div>
+
+        <div id="admin-content" class="admin-content"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- CART DRAWER (Dynamic Payment Gateways & QR Code!) -->
+  <div id="cart-drawer" class="drawer hidden" aria-hidden="true">
+    <div class="drawer-backdrop" data-close-drawer></div>
+    <div class="drawer-panel">
+      <div class="drawer-head">
+        <h2>Your Cart</h2>
+        <button class="close-btn" data-close-drawer>&times;</button>
+      </div>
+      <div class="drawer-body" id="cart-items"></div>
+      <div class="drawer-footer">
+        <div class="coupon-apply-row" data-feature="feature_coupons">
+          <input type="text" id="cart-coupon-input" placeholder="Enter coupon code (e.g. FC...)">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-apply-coupon">Apply</button>
+        </div>
+        <div id="cart-quick-coupons" class="quick-coupons" data-feature="feature_coupons"></div>
+        <label class="compact-label">Delivery Address
+          <input type="text" id="cart-address" placeholder="House no., street, city, pincode">
+        </label>
+        <label class="compact-label">Payment Method
+          <select id="cart-payment"></select>
+        </label>
+        <div id="cart-payment-details" class="payment-box hidden"></div>
+        <div class="summary-lines" id="cart-summary"></div>
+        <button type="button" class="btn btn-primary btn-block" id="btn-checkout">Place Order</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- GENERIC MODAL -->
+  <div id="modal-root" class="modal-root hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal></div>
+    <div class="modal-box" id="modal-box">
+      <button class="close-btn modal-close" data-close-modal>&times;</button>
+      <div id="modal-content"></div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/js/config.js"></script>
+  <script type="module" src="/js/firebase-init.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

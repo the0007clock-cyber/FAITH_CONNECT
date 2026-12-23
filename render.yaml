@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: faithconnect
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: CLOUDINARY_CLOUD_NAME
+        value: nutsk0gs
+      - key: CLOUDINARY_UPLOAD_PRESET
+        value: FAITH_CONNECT_MEDIA
+      - key: CLOUDINARY_FOLDER
+        value: faithconnect
