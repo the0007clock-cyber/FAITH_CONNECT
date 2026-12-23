@@ -155,8 +155,10 @@
 
     <header class="main-header">
       <div class="header-inner">
-        <button type="button" class="menu-icon-btn" id="btn-side-menu" aria-label="Open menu" title="Menu">&#9776;</button>
-        <a href="#places" class="brand-lockup" id="nav-brand-link">
+        <button type="button" class="menu-icon-btn" id="btn-side-menu" aria-label="Open menu" title="Main Menu">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
+        </button>
+        <a href="#home" class="brand-lockup" id="nav-brand-link">
           <span class="brand-mark">FC</span>
           <div>
             <strong>FaithConnect</strong>
@@ -165,7 +167,8 @@
         </a>
 
         <nav class="main-nav" aria-label="Primary navigation">
-          <button class="nav-btn active" data-tab="places" id="nav-places">Closest Temples</button>
+          <button class="nav-btn active" data-tab="home" id="nav-home">Home</button>
+          <button class="nav-btn" data-tab="places" id="nav-places">Closest Temples</button>
           <button class="nav-btn" data-tab="clergy" id="nav-clergy">Pandit Ji</button>
           <button class="nav-btn" data-tab="store" id="nav-store" data-feature="feature_store">Pooja Samagri</button>
           <button class="nav-btn" data-tab="services" id="nav-services">Packages</button>
@@ -201,7 +204,8 @@
         </div>
         <div class="drawer-body side-drawer-links">
           <div class="admin-nav-label">Menu</div>
-          <button type="button" class="side-link" data-drawer-tab="places">Home · Closest Spaces</button>
+          <button type="button" class="side-link" data-drawer-tab="home">Home</button>
+          <button type="button" class="side-link" data-drawer-tab="places">Closest Spaces & Map</button>
           <button type="button" class="side-link" data-drawer-tab="clergy">Pandit Ji / Clergy</button>
           <button type="button" class="side-link" data-drawer-tab="store" data-feature="feature_store">Pooja Samagri Store</button>
           <button type="button" class="side-link" data-drawer-tab="services">Ceremony Packages</button>
@@ -221,9 +225,14 @@
     </div>
 
     <main class="page-container">
-      <!-- CLOSEST TEMPLES / PLACES -->
-      <section id="tab-places" class="tab-section active">
+      <!-- DEDICATED HOME PAGE -->
+      <section id="tab-home" class="tab-section active">
         <div id="home-announcement-banner" class="app-announcement hidden"></div>
+        <div id="home-dashboard"></div>
+      </section>
+
+      <!-- CLOSEST TEMPLES / PLACES -->
+      <section id="tab-places" class="tab-section">
         <div class="section-hero">
           <div class="hero-copy">
             <h1 id="places-heading">Nearest Temples & Live Aarti</h1>

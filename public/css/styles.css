@@ -1716,4 +1716,85 @@ html[dir="rtl"] .side-link { text-align: right; }
   transform: translateX(2px);
 }
 
+/* ============================================================
+   DEDICATED HOME LANDING DASHBOARD
+   ============================================================ */
+.home-hero {
+  background: linear-gradient(135deg, #16181d 0%, #3a1f16 58%, var(--accent-deep) 100%);
+  color: #fffcf8;
+  border-radius: var(--radius-lg);
+  padding: 32px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+  box-shadow: 0 18px 40px rgba(22, 24, 29, 0.16);
+}
+.home-hero h1 {
+  font-size: clamp(1.6rem, 3vw, 2.35rem);
+  color: #fffcf8;
+  margin: 6px 0 10px;
+}
+.home-hero p { color: rgba(255, 252, 248, 0.85); max-width: 560px; }
+.home-hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(232, 154, 36, 0.22);
+  border: 1px solid rgba(232, 154, 36, 0.55);
+  color: #ffd88a;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+.home-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 24px;
+}
+.home-quick-card {
+  text-align: left;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 26%, var(--line));
+  background: linear-gradient(180deg, #ffffff 0%, var(--surface) 100%);
+  border-radius: var(--radius);
+  padding: 18px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: 0 4px 0 color-mix(in srgb, var(--accent) 14%, transparent), 0 10px 22px rgba(22, 24, 29, 0.06);
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.home-quick-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--accent);
+  box-shadow: 0 6px 0 color-mix(in srgb, var(--accent) 22%, transparent), 0 16px 28px rgba(217, 78, 40, 0.12);
+}
+.home-quick-card strong { font-size: 1rem; color: var(--ink); }
+.home-quick-count {
+  font-size: 1.5rem;
+  font-weight: 800;
+  color: var(--accent);
+  font-family: var(--font-display);
+}
+.home-split-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 18px;
+  margin-bottom: 22px;
+}
+@media (max-width: 960px) {
+  .home-quick-grid { grid-template-columns: repeat(2, 1fr); }
+  .home-split-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .home-hero { padding: 22px; }
+  .home-quick-grid { grid-template-columns: 1fr; }
+}
+
+
 

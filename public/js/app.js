@@ -45,7 +45,7 @@
     user: null,
     faith: 'hindu',
     lang: localStorage.getItem('fc_lang') || 'en',
-    activeTab: 'places',
+    activeTab: 'home',
     activeAdminTab: 'overview',
     pageConfigs: {},
     customFonts: [],
@@ -916,6 +916,7 @@
     state.storeCategory = 'All';
 
     applyFeatureFlags(faithData.features || state.features);
+    renderHome();
     renderPlaces();
     renderClergy();
     renderStore();
@@ -928,10 +929,125 @@
     $('#coupons-count').textContent = String(state.myCoupons.filter((c) => !c.used).length + state.myPromoCodes.length);
   }
 
+  function renderHome() {
+    const root = $('#home-dashboard');
+    if (!root) return;
+    const t = getFaithText();
+    const places = state.data.places || [];
+    const clergy = state.data.clergy || [];
+    const store = state.data.essentials || [];
+    const services = state.data.services || [];
+    const nearest = places.slice().sort((a, b) =>
+      haversineKm(state.location.lat, state.location.lng, a.lat, a.lng) -
+      haversineKm(state.location.lat, state.location.lng, b.lat, b.lng)
+    )[0];
+    const featStore = store.slice(0, 3);
+    const activeOffers = state.myCoupons.filter((c) => !c.used).length + (state.myPromoCodes || []).length;
+    const homeTitle = state.lang === 'hi'
+      ? `नमस्ते — ${t.subtitle} में आपका स्वागत है`
+      : state.lang === 'ur'
+        ? `خوش آمدید — ${t.subtitle}`
+        : `Welcome to ${t.subtitle}`;
+
+    root.innerHTML = `
+      <div class="home-hero">
+        <div>
+          <span class="home-hero-badge">${esc(t.name)} · ${esc(state.location.label || 'Live')}</span>
+          <h1>${esc(homeTitle)}</h1>
+          <p>${esc(t.placesSub)}</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
+            <button type="button" class="btn btn-primary" data-home-go="places">${esc(t.navPlaces)}</button>
+            <button type="button" class="btn btn-secondary" data-home-go="store" data-feature="feature_store">${esc(t.navStore)}</button>
+            <button type="button" class="btn btn-ghost" style="color:#fff;border:1px solid rgba(255,255,255,0.28)" data-home-go="clergy">${esc(t.navClergy)}</button>
+          </div>
+        </div>
+        <div class="hero-meta">
+          <div class="stat-mini" style="background:rgba(255,255,255,0.1);border-color:rgba(255,255,255,0.2);color:#fff">
+            <strong style="color:#ffd88a">${places.length}</strong>
+            <span style="color:rgba(255,255,255,0.8)">${esc(t.navPlaces)}</span>
+          </div>
+          <div class="stat-mini" style="background:rgba(255,255,255,0.1);border-color:rgba(255,255,255,0.2);color:#fff" data-feature="feature_coupons">
+            <strong style="color:#ffd88a">${activeOffers}</strong>
+            <span style="color:rgba(255,255,255,0.8)">Active Offers</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="home-quick-grid">
+        <button type="button" class="home-quick-card" data-home-go="places">
+          <span class="home-quick-count">${places.length}</span>
+          <strong>${esc(t.navPlaces)}</strong>
+          <span class="muted" style="font-size:0.82rem">Modern world map & live countdowns</span>
+        </button>
+        <button type="button" class="home-quick-card" data-home-go="clergy">
+          <span class="home-quick-count">${clergy.length}</span>
+          <strong>${esc(t.navClergy)}</strong>
+          <span class="muted" style="font-size:0.82rem">Verified profiles & family ratings</span>
+        </button>
+        <button type="button" class="home-quick-card" data-home-go="store" data-feature="feature_store">
+          <span class="home-quick-count">${store.length}</span>
+          <strong>${esc(t.navStore)}</strong>
+          <span class="muted" style="font-size:0.82rem">Multi-quality packs & promo offers</span>
+        </button>
+        <button type="button" class="home-quick-card" data-home-go="services">
+          <span class="home-quick-count">${services.length}</span>
+          <strong>${esc(t.navServices)}</strong>
+          <span class="muted" style="font-size:0.82rem">Complete ceremony checklists</span>
+        </button>
+      </div>
+
+      <div class="home-split-grid">
+        <div class="panel-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px">
+            <h2>Nearest Live Schedule</h2>
+            <button type="button" class="btn btn-outline btn-sm" data-home-go="places">Open Map</button>
+          </div>
+          ${nearest ? `
+            <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+              <img src="${esc(nearest.image)}" alt="${esc(nearest.name)}" style="width:110px;height:86px;object-fit:cover;border-radius:12px;border:1px solid var(--line)">
+              <div style="flex:1;min-width:180px">
+                <strong style="font-size:1.05rem">${esc(nearest.name)}</strong>
+                <div class="muted" style="font-size:0.82rem;margin:2px 0 8px">${esc(nearest.address || nearest.guide_name || '')}</div>
+                <div class="countdown-box">
+                  <span>${esc(nearest.event_name)} (${esc(nearest.event_time)})</span>
+                  <span class="countdown-time" data-place-id="${nearest.id}">${timeLeft(nearest.event_time, nearest.duration_min)}</span>
+                </div>
+              </div>
+            </div>
+          ` : '<p class="muted">No verified spaces added for this faith yet.</p>'}
+        </div>
+
+        <div class="panel-card" data-feature="feature_store">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px">
+            <h2>Featured Essentials</h2>
+            <button type="button" class="btn btn-outline btn-sm" data-home-go="store">View All</button>
+          </div>
+          ${featStore.map((p) => {
+            const v = (p.variants && p.variants[0]) || { price: p.price, mrp: p.mrp, quality: 'Standard' };
+            return `
+              <div class="list-item" style="align-items:center">
+                <div style="display:flex;gap:10px;align-items:center">
+                  <img src="${esc(p.image || '/assets/essentials.jpg')}" style="width:46px;height:46px;border-radius:10px;object-fit:cover;border:1px solid var(--line)">
+                  <div>
+                    <strong>${esc(p.name)}</strong>
+                    <div class="muted" style="font-size:0.78rem">₹${v.price} ${v.mrp > v.price ? `<span class="price-mrp">₹${v.mrp}</span>` : ''} · ${esc(v.quality)}</div>
+                  </div>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" data-home-go="store">Shop</button>
+              </div>`;
+          }).join('') || '<p class="muted">No essentials listed yet.</p>'}
+        </div>
+      </div>
+    `;
+    $$('[data-home-go]', root).forEach((b) => (b.onclick = () => switchTab(b.dataset.homeGo)));
+    applyFeatureFlags(state.features);
+  }
+
   function switchTab(tab) {
     state.activeTab = tab;
     $$('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
     $$('.tab-section').forEach((s) => s.classList.toggle('active', s.id === `tab-${tab}`));
+    if (tab === 'home') renderHome();
     if (tab === 'places') setTimeout(() => { if (state.map) state.map.invalidateSize(); }, 80);
     if (tab === 'admin') loadAdminPanel();
   }
@@ -3061,13 +3177,14 @@
     if ($('#location-pill')) $('#location-pill').onclick = () => window.__fcLocate?.(true);
 
     $$('.nav-btn').forEach((btn) => (btn.onclick = () => switchTab(btn.dataset.tab)));
-    $('#nav-brand-link').onclick = (e) => { e.preventDefault(); switchTab('places'); };
+    $('#nav-brand-link').onclick = (e) => { e.preventDefault(); switchTab('home'); };
     $('#btn-switch-faith').onclick = () => showReligionScreen();
     $('#btn-open-theme').onclick = openThemeStudio;
     $('#btn-lang-toggle').onclick = () => {
       state.lang = state.lang === 'en' ? 'hi' : state.lang === 'hi' ? 'ur' : 'en';
       localStorage.setItem('fc_lang', state.lang);
       applyFaithTheme();
+      renderHome();
       renderPlaces();
       renderClergy();
     };
