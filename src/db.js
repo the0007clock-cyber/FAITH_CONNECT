@@ -37,7 +37,7 @@ const DEFAULT_PAGE_CONFIGS = {
     headline: 'Which tradition would you like to explore?',
     subtitle: 'Your places, live prayer timings, verified guides, community feed, packages, and essentials store will adapt immediately.',
     cards: {
-      hindu: { tag: 'Pooja Seva · पूजा सेवा', title: 'Hindu', desc: 'Temples near you, live aarti countdown, verified Pandit Ji, puja kits & samagri.', image: '/assets/temple.jpg' },
+      hindu: { tag: 'Pooja Seva · पूजा सेवा', title: 'Hindu', desc: 'Nearest temples, live aarti countdown, verified Pandit Ji, puja kits & samagri.', image: '/assets/temple.jpg' },
       muslim: { tag: 'Ibadat & Namaz Seva · عبادت سیوا', title: 'Muslim', desc: 'Nearby mosques, live namaz schedule, Maulana/Imam booking & essentials.', image: '/assets/mosque.jpg' },
       sikh: { tag: 'Paath & Seva · पाठ सेवा', title: 'Sikh', desc: 'Nearby gurudwaras, live kirtan timings, Granthi Ji booking & Rumala kits.', image: '/assets/gurudwara.jpg' },
       christian: { tag: 'Prayer & Church Seva · प्रार्थना सेवा', title: 'Christian', desc: 'Nearby churches, mass & vespers schedule, Pastor/Priest booking & candles.', image: '/assets/church.jpg' },
