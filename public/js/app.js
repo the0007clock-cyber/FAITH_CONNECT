@@ -14,12 +14,12 @@
   ];
 
   const THEME_PRESETS = [
-    { id: 'emerald', name: 'Emerald & White', bg: '#f6f9f7', surface: '#ffffff', ink: '#0f201e', accent: '#0f6f57', highlight: '#e88b17' },
-    { id: 'pure', name: 'Pure White Minimal', bg: '#ffffff', surface: '#ffffff', ink: '#111827', accent: '#111827', highlight: '#0f6f57' },
-    { id: 'saffron', name: 'Saffron & Pine', bg: '#fbf8f3', surface: '#ffffff', ink: '#1c1917', accent: '#c2591a', highlight: '#0f6f57' },
-    { id: 'navy', name: 'Royal Navy & Gold', bg: '#f4f7fb', surface: '#ffffff', ink: '#10243d', accent: '#183d6b', highlight: '#d98218' },
-    { id: 'rose', name: 'Rosewood & Cream', bg: '#faf6f6', surface: '#ffffff', ink: '#2b191c', accent: '#8c2d3b', highlight: '#c98a1c' },
-    { id: 'dark', name: 'Midnight Dark', bg: '#0f1716', surface: '#182422', ink: '#eef4f2', accent: '#22a37f', highlight: '#f59e0b' },
+    { id: 'ivory-saffron', name: 'Ivory & Saffron Coral (Default)', bg: '#f7f8fa', surface: '#fffcf8', surfaceSoft: '#f5efe8', line: '#e7e2dc', ink: '#16181d', muted: '#5c5f68', accent: '#d94e28', accentSoft: '#fff1eb', highlight: '#e89a24' },
+    { id: 'cool-white', name: 'Cool White & Cobalt', bg: '#f4f7fb', surface: '#ffffff', surfaceSoft: '#eaf0f7', line: '#dce5f0', ink: '#0f172a', muted: '#475569', accent: '#2563eb', accentSoft: '#eff6ff', highlight: '#f43f5e' },
+    { id: 'warm-white', name: 'Warm White & Marigold', bg: '#fcf8f2', surface: '#fffdf9', surfaceSoft: '#f4ebe0', line: '#e9dfd1', ink: '#231b15', muted: '#6b5c4f', accent: '#c86d0b', accentSoft: '#fff4e5', highlight: '#0f5132' },
+    { id: 'emerald', name: 'Emerald & Pure White', bg: '#f6f9f7', surface: '#ffffff', surfaceSoft: '#eef4f1', line: '#dde7e2', ink: '#0f201e', muted: '#536562', accent: '#0f6f57', accentSoft: '#e6f5f0', highlight: '#e88b17' },
+    { id: 'navy', name: 'Royal Navy & Gold', bg: '#f4f7fb', surface: '#ffffff', surfaceSoft: '#eaeff6', line: '#d8e1ec', ink: '#10243d', muted: '#4e6078', accent: '#183d6b', accentSoft: '#e6edf6', highlight: '#d98218' },
+    { id: 'dark', name: 'Midnight Dark', bg: '#101318', surface: '#181c24', surfaceSoft: '#222834', line: '#2d3544', ink: '#f3f4f6', muted: '#9ca3af', accent: '#ff784f', accentSoft: '#351f1a', highlight: '#fbbf24' },
   ];
 
   const PAGE_FONTS = ['Fraunces', 'Plus Jakarta Sans', 'Poppins', 'Playfair Display', 'Cinzel', 'Lora', 'Noto Sans Devanagari', 'Noto Sans Arabic'];
@@ -546,30 +546,33 @@
     startCountdownLoop();
   }
 
+  function isDarkHex(hex) {
+    const clean = String(hex || '').replace('#', '');
+    if (clean.length !== 6) return false;
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return (0.299 * r + 0.587 * g + 0.114 * b) < 128;
+  }
+
   function applyCustomThemeObj(theme) {
     const root = document.documentElement;
     if (!theme) {
-      ['--bg', '--surface', '--surface-soft', '--ink', '--accent', '--accent-deep', '--accent-soft', '--secondary-highlight'].forEach((k) => root.style.removeProperty(k));
+      ['--bg', '--surface', '--surface-soft', '--line', '--ink', '--ink-muted', '--accent', '--accent-deep', '--accent-soft', '--secondary-highlight'].forEach((k) => root.style.removeProperty(k));
       localStorage.removeItem('fc_theme');
       return;
     }
-    root.style.setProperty('--bg', theme.bg || '#f6f9f7');
-    root.style.setProperty('--surface', theme.surface || '#ffffff');
-    root.style.setProperty('--ink', theme.ink || '#0f201e');
-    root.style.setProperty('--accent', theme.accent || '#0f6f57');
-    root.style.setProperty('--accent-deep', theme.accent || '#094e3d');
-    root.style.setProperty('--secondary-highlight', theme.highlight || '#e88b17');
-    if (theme.bg && theme.bg.toLowerCase() === '#0f1716') {
-      root.style.setProperty('--surface-soft', '#20302d');
-      root.style.setProperty('--line', '#2c3e3a');
-      root.style.setProperty('--ink-muted', '#a6bab6');
-      root.style.setProperty('--accent-soft', '#1b3c34');
-    } else {
-      root.style.removeProperty('--surface-soft');
-      root.style.removeProperty('--line');
-      root.style.removeProperty('--ink-muted');
-      root.style.removeProperty('--accent-soft');
-    }
+    const dark = isDarkHex(theme.bg);
+    root.style.setProperty('--bg', theme.bg || '#f7f8fa');
+    root.style.setProperty('--surface', theme.surface || (dark ? '#181c24' : '#fffcf8'));
+    root.style.setProperty('--surface-soft', theme.surfaceSoft || (dark ? '#222834' : '#f5efe8'));
+    root.style.setProperty('--line', theme.line || (dark ? '#2d3544' : '#e7e2dc'));
+    root.style.setProperty('--ink', theme.ink || (dark ? '#f3f4f6' : '#16181d'));
+    root.style.setProperty('--ink-muted', theme.muted || (dark ? '#9ca3af' : '#5c5f68'));
+    root.style.setProperty('--accent', theme.accent || (dark ? '#ff784f' : '#d94e28'));
+    root.style.setProperty('--accent-deep', theme.accent || (dark ? '#ff9473' : '#b03818'));
+    root.style.setProperty('--accent-soft', theme.accentSoft || (dark ? '#2a2220' : '#fff1eb'));
+    root.style.setProperty('--secondary-highlight', theme.highlight || (dark ? '#fbbf24' : '#e89a24'));
     localStorage.setItem('fc_theme', JSON.stringify(theme));
   }
 
@@ -584,12 +587,13 @@
     const cur = JSON.parse(localStorage.getItem('fc_theme') || 'null') || THEME_PRESETS[0];
     showModal(`
       <h2>Theme & Color Studio</h2>
-      <p class="muted" style="margin-bottom:10px">Pick a ready 2–3 color combination or customize your own colors. Saved automatically on your device.</p>
+      <p class="muted" style="margin-bottom:10px">Choose Cool White, Warm White, Dark Mode, or craft your own 3-color combo. Highlight contrast adjusts automatically.</p>
       <div class="theme-presets">
         ${THEME_PRESETS.map((p) => `
           <button type="button" class="theme-swatch-card" data-preset="${p.id}">
             <div class="theme-dots">
               <span style="background:${p.bg}"></span>
+              <span style="background:${p.surface}"></span>
               <span style="background:${p.accent}"></span>
               <span style="background:${p.highlight}"></span>
             </div>
@@ -599,9 +603,9 @@
       </div>
       <h3 style="font-size:1rem;margin:8px 0">Custom 3-Color Combination</h3>
       <div class="color-picker-row">
-        <label>Background <input type="color" id="th-bg" value="${esc(cur.bg || '#f6f9f7')}"></label>
-        <label>Primary Color <input type="color" id="th-accent" value="${esc(cur.accent || '#0f6f57')}"></label>
-        <label>Highlight <input type="color" id="th-highlight" value="${esc(cur.highlight || '#e88b17')}"></label>
+        <label>Background <input type="color" id="th-bg" value="${esc(cur.bg || '#f7f8fa')}"></label>
+        <label>Primary Accent <input type="color" id="th-accent" value="${esc(cur.accent || '#d94e28')}"></label>
+        <label>Highlight <input type="color" id="th-highlight" value="${esc(cur.highlight || '#e89a24')}"></label>
       </div>
       <div style="display:flex;gap:10px;margin-top:16px">
         <button type="button" class="btn btn-primary" style="flex:1" id="btn-apply-custom-theme">Apply Custom Colors</button>
@@ -613,14 +617,19 @@
       if (p) { applyCustomThemeObj(p); closeModal(); toast(`Theme applied: ${p.name}`, 'success'); }
     }));
     $('#btn-apply-custom-theme').onclick = () => {
+      const bg = $('#th-bg').value;
+      const dark = isDarkHex(bg);
       applyCustomThemeObj({
         id: 'custom', name: 'Custom',
-        bg: $('#th-bg').value, surface: '#ffffff', ink: '#0f201e',
-        accent: $('#th-accent').value, highlight: $('#th-highlight').value,
+        bg,
+        surface: dark ? '#181c24' : '#fffcf8',
+        ink: dark ? '#f3f4f6' : '#16181d',
+        accent: $('#th-accent').value,
+        highlight: $('#th-highlight').value,
       });
-      closeModal(); toast('Custom colors saved!', 'success');
+      closeModal(); toast('Custom colors saved with auto-adjusted contrast!', 'success');
     };
-    $('#btn-reset-theme').onclick = () => { applyCustomThemeObj(null); closeModal(); toast('Default theme restored.'); };
+    $('#btn-reset-theme').onclick = () => { applyCustomThemeObj(null); closeModal(); toast('Ivory & Saffron Coral default restored.'); };
   }
 
   function applyFaithTheme() {

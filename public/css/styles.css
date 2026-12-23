@@ -1,54 +1,55 @@
 :root {
-  --bg: #f6f9f7;
-  --surface: #ffffff;
-  --surface-soft: #eef4f1;
-  --ink: #0f201e;
-  --ink-muted: #536562;
-  --line: #dde7e2;
-  --accent: #0f6f57;
-  --accent-deep: #094e3d;
-  --accent-soft: #e6f5f0;
-  --secondary-highlight: #e88b17;
+  /* Default: Ivory & Saffron Coral (Cool White canvas + Warm White cards + Terracotta-Saffron highlight) */
+  --bg: #f7f8fa;
+  --surface: #fffcf8;
+  --surface-soft: #f5efe8;
+  --ink: #16181d;
+  --ink-muted: #5c5f68;
+  --line: #e7e2dc;
+  --accent: #d94e28;
+  --accent-deep: #b03818;
+  --accent-soft: #fff1eb;
+  --secondary-highlight: #e89a24;
   --success: #15803d;
   --success-soft: #e6f6ec;
-  --danger: #b42336;
-  --danger-soft: #fdecef;
+  --danger: #be123c;
+  --danger-soft: #fff1f2;
   --gold: #d97706;
   --radius-sm: 10px;
   --radius: 18px;
   --radius-lg: 24px;
-  --shadow-sm: 0 2px 10px rgba(15, 32, 30, 0.045);
-  --shadow: 0 12px 32px rgba(15, 32, 30, 0.08);
+  --shadow-sm: 0 2px 10px rgba(22, 24, 29, 0.045);
+  --shadow: 0 14px 34px rgba(22, 24, 29, 0.08);
   --font-display: 'Fraunces', 'Noto Sans Devanagari', 'Noto Sans Arabic', Georgia, serif;
   --font-sans: 'Plus Jakarta Sans', 'Noto Sans Devanagari', 'Noto Sans Arabic', system-ui, -apple-system, sans-serif;
 }
 
 body[data-faith="hindu"] {
-  --accent: #0f6f57;
-  --accent-deep: #094e3d;
-  --accent-soft: #e6f5f0;
-  --secondary-highlight: #e88b17;
+  --accent: #d94e28;
+  --accent-deep: #b03818;
+  --accent-soft: #fff1eb;
+  --secondary-highlight: #e89a24;
 }
 
 body[data-faith="muslim"] {
-  --accent: #0b6e5b;
-  --accent-deep: #074c40;
-  --accent-soft: #e1f3ef;
-  --secondary-highlight: #c98a1c;
-}
-
-body[data-faith="sikh"] {
-  --accent: #183d6b;
-  --accent-deep: #102a4b;
-  --accent-soft: #e6edf6;
+  --accent: #0f766e;
+  --accent-deep: #115e59;
+  --accent-soft: #e6f7f5;
   --secondary-highlight: #d98218;
 }
 
+body[data-faith="sikh"] {
+  --accent: #c2591a;
+  --accent-deep: #9a4110;
+  --accent-soft: #fff2e6;
+  --secondary-highlight: #183d6b;
+}
+
 body[data-faith="christian"] {
-  --accent: #244f7a;
-  --accent-deep: #183755;
-  --accent-soft: #e5eef7;
-  --secondary-highlight: #b5893d;
+  --accent: #9f2b3f;
+  --accent-deep: #7f1d2e;
+  --accent-soft: #fdf0f2;
+  --secondary-highlight: #c98a1c;
 }
 
 *, *::before, *::after {
@@ -1211,8 +1212,8 @@ html[dir="rtl"] .link-inline { text-align: right; }
 .admin-tab { white-space: nowrap; flex-shrink: 0; }
 
 /* Utility Bar Polish */
-.utility-bar { background: #0b2220; }
-.main-header { background: rgba(255, 255, 255, 0.96); }
+.utility-bar { background: #16181d; color: #f7f8fa; }
+.main-header { background: rgba(255, 252, 248, 0.94); border-bottom-color: var(--line); }
 
 /* Theme Studio Modal */
 .theme-presets {
@@ -1388,8 +1389,8 @@ html[dir="rtl"] .admin-sidebar .admin-tab { text-align: right; }
   border-color: rgba(232, 139, 23, 0.35);
 }
 .app-announcement.tone-dark {
-  background: #0b2220;
-  color: #f8faf9;
+  background: #16181d;
+  color: #fffcf8;
 }
 .page-notice-banner {
   background: rgba(255, 255, 255, 0.14);
@@ -1403,7 +1404,7 @@ html[dir="rtl"] .admin-sidebar .admin-tab { text-align: right; }
 
 /* Page Studio Mini Preview */
 .studio-preview {
-  background: linear-gradient(145deg, #0b2220, #164b41);
+  background: linear-gradient(145deg, #16181d, #5c2414 70%, #b03818);
   color: #fff;
   border-radius: var(--radius);
   padding: 20px;
