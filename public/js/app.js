@@ -1563,6 +1563,7 @@
     if (pageRes && pageRes.pages) state.pageConfigs = pageRes.pages;
     state.adminCache = {
       overview: ov.stats,
+      db_status: ov.db_status || null,
       religion_counts: cust.religion_counts || {},
       customers: cust.customers || [],
       admins: admins.admins || [],
@@ -1595,7 +1596,13 @@
     if (state.activeAdminTab === 'overview') {
       const s = state.adminCache.overview || {};
       const rc = state.adminCache.religion_counts || {};
+      const dbs = state.adminCache.db_status || {};
+      const dbOk = dbs.active && dbs.mode === 'turso_cloud';
       root.innerHTML = `
+        <div class="${dbOk ? 'app-announcement tone-emerald' : 'lock-note'}" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:16px">
+          <span><strong>Database Persistence:</strong> ${dbOk ? 'Turso Cloud SQLite CONNECTED — data survives restarts & redeploys.' : 'Local SQLite (ephemeral on Render free tier). Add TURSO_DATABASE_URL & TURSO_AUTH_TOKEN on Render for permanent storage.'}</span>
+          <span class="tag ${dbOk ? 'green' : 'accent'}">${dbOk ? `Synced writes: ${dbs.synced_writes || 0}` : 'Local Mode'}</span>
+        </div>
         <div class="stats-row">
           <div class="stat-tile"><strong>${s.customers || 0}</strong><span>Live Customers</span></div>
           <div class="stat-tile"><strong>${s.places || 0}</strong><span>Sacred Places</span></div>

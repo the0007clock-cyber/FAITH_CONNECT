@@ -23,6 +23,7 @@ const {
 } = require('./src/auth');
 const { getR2Config, uploadToR2 } = require('./src/r2');
 const { getCloudinaryConfig, uploadToCloudinary } = require('./src/cloudinary');
+const { bootstrapTurso, flushQueue, getTursoStatus } = require('./src/turso');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -1201,7 +1202,7 @@ app.get('/api/admin/overview', requireAdmin, (req, res) => {
     reviews: db.prepare('SELECT COUNT(*) AS c FROM reviews').get().c,
     blocked_attempts: db.prepare('SELECT COUNT(*) AS c FROM audit_logs WHERE allowed = 0').get().c,
   };
-  res.json({ stats, religion_counts: getReligionCounts(), features: getFeatureFlags().flags, me: req.user });
+  res.json({ stats, religion_counts: getReligionCounts(), features: getFeatureFlags().flags, db_status: getTursoStatus(), me: req.user });
 });
 
 // All Admins receive the live customer/leads list (Name, Phone, Email, Verified, Religion)
@@ -2079,6 +2080,19 @@ app.use((req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`FaithConnect server running at http://localhost:${PORT}`);
-});
+async function startServer() {
+  await bootstrapTurso(db);
+  app.listen(PORT, '0.0.0.0', () => {
+    const st = getTursoStatus();
+    console.log(`FaithConnect server running at http://localhost:${PORT} [DB: ${st.mode}]`);
+  });
+}
+
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, async () => {
+    await flushQueue().catch(() => {});
+    process.exit(0);
+  });
+}
+
+startServer();

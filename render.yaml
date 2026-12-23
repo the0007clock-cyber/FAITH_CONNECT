@@ -16,3 +16,7 @@ services:
         value: FAITH_CONNECT_MEDIA
       - key: CLOUDINARY_FOLDER
         value: faithconnect
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false

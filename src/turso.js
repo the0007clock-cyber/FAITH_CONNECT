@@ -1,0 +1,266 @@
+// Lightweight zero-dependency Turso Cloud SQLite sync layer using Turso's official HTTP Hrana v2 pipeline.
+// Keeps synchronous node:sqlite blazing fast while hydrating from Turso on startup
+// and mirroring every mutating SQL statement (INSERT/UPDATE/DELETE/REPLACE/ALTER/CREATE) permanently to Turso.
+
+const MUTATION_RE = /^\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP)\b/i;
+
+const state = {
+  configured: false,
+  active: false,
+  endpoint: '',
+  token: '',
+  lastSyncAt: null,
+  lastError: null,
+  syncedWrites: 0,
+  hydrating: false,
+  queue: [],
+  flushing: false,
+  flushTimer: null,
+  hooked: false,
+};
+
+function normalizePipelineUrl(rawUrl) {
+  const clean = String(rawUrl || '').trim().replace(/\/+$/, '');
+  if (!clean) return '';
+  const httpUrl = clean
+    .replace(/^libsql:\/\//i, 'https://')
+    .replace(/^wss:\/\//i, 'https://')
+    .replace(/^ws:\/\//i, 'http://');
+  return `${httpUrl}/v2/pipeline`;
+}
+
+function encodeArg(val) {
+  if (val === null || val === undefined) return { type: 'null' };
+  if (typeof val === 'boolean') return { type: 'integer', value: val ? '1' : '0' };
+  if (typeof val === 'bigint') return { type: 'integer', value: val.toString() };
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val)) return { type: 'null' };
+    if (Number.isInteger(val)) return { type: 'integer', value: String(val) };
+    return { type: 'float', value: val };
+  }
+  if (val instanceof Uint8Array || Buffer.isBuffer(val)) {
+    return { type: 'blob', base64: Buffer.from(val).toString('base64') };
+  }
+  return { type: 'text', value: String(val) };
+}
+
+function decodeCell(cell) {
+  if (!cell || cell.type === 'null') return null;
+  if (cell.type === 'integer') return Number(cell.value);
+  if (cell.type === 'float') return Number(cell.value);
+  if (cell.type === 'blob') return Buffer.from(cell.base64 || '', 'base64');
+  return cell.value;
+}
+
+async function tursoPipeline(stmts) {
+  if (!state.endpoint || !state.token) {
+    throw new Error('Turso URL or token missing.');
+  }
+  const requests = stmts.map((s) => ({
+    type: 'execute',
+    stmt: {
+      sql: s.sql,
+      ...(s.args && s.args.length ? { args: s.args.map(encodeArg) } : {}),
+    },
+  }));
+  requests.push({ type: 'close' });
+
+  const res = await fetch(state.endpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${state.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ requests }),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Turso HTTP ${res.status}: ${errText.slice(0, 180)}`);
+  }
+  const json = await res.json();
+  const out = [];
+  for (let i = 0; i < stmts.length; i++) {
+    const item = json.results?.[i];
+    if (!item || item.type === 'error') {
+      const msg = item?.error?.message || `Statement ${i} failed in Turso`;
+      throw new Error(msg);
+    }
+    const result = item.response?.result || {};
+    const cols = (result.cols || []).map((c) => c.name);
+    const rows = (result.rows || []).map((r) => r.map(decodeCell));
+    out.push({ cols, rows, affected: result.affected_row_count || 0 });
+  }
+  return out;
+}
+
+function enqueueWrite(sql, args) {
+  if (!state.active || state.hydrating) return;
+  if (!MUTATION_RE.test(sql)) return;
+  // Do not mirror PRAGMA commands or temp session reads
+  state.queue.push({ sql, args: Array.isArray(args) ? args : [] });
+  if (!state.flushTimer) {
+    state.flushTimer = setTimeout(() => {
+      state.flushTimer = null;
+      flushQueue();
+    }, 80);
+  }
+}
+
+async function flushQueue() {
+  if (state.flushing || !state.queue.length || !state.active) return;
+  state.flushing = true;
+  while (state.queue.length) {
+    const batch = state.queue.splice(0, 40);
+    try {
+      await tursoPipeline(batch);
+      state.syncedWrites += batch.length;
+      state.lastSyncAt = new Date().toISOString();
+      state.lastError = null;
+    } catch (err) {
+      state.lastError = err.message;
+      console.error('[Turso Sync Error]', err.message);
+      // Avoid infinite memory leak if remote is temporarily unreachable
+      if (state.queue.length < 500) {
+        // Retry once after short pause only for non-syntax network issues
+        if (/HTTP 5|fetch|network|timeout/i.test(err.message)) {
+          state.queue.unshift(...batch);
+          setTimeout(() => flushQueue(), 3000);
+          break;
+        }
+      }
+    }
+  }
+  state.flushing = false;
+}
+
+function hookSqliteWrites(db) {
+  if (state.hooked) return;
+  state.hooked = true;
+  const origPrepare = db.prepare.bind(db);
+  db.prepare = function patchedPrepare(sql) {
+    const stmt = origPrepare(sql);
+    if (MUTATION_RE.test(sql)) {
+      const origRun = stmt.run.bind(stmt);
+      stmt.run = function patchedRun(...args) {
+        const result = origRun(...args);
+        enqueueWrite(sql, args);
+        return result;
+      };
+    }
+    return stmt;
+  };
+}
+
+function ensureCreateIfNotExists(sql) {
+  return String(sql || '').replace(/^CREATE\s+TABLE\s+(?!IF\s+NOT\s+EXISTS)/i, 'CREATE TABLE IF NOT EXISTS ');
+}
+
+async function bootstrapTurso(db) {
+  const rawUrl = process.env.TURSO_DATABASE_URL || '';
+  const rawToken = process.env.TURSO_AUTH_TOKEN || '';
+  state.endpoint = normalizePipelineUrl(rawUrl);
+  state.token = String(rawToken).trim();
+  state.configured = Boolean(state.endpoint && state.token);
+
+  if (!state.configured) {
+    console.log('[DB] Turso env vars not set — running with local SQLite.');
+    return getTursoStatus();
+  }
+
+  try {
+    // 1. Gather all local tables & DDL
+    const tables = db
+      .prepare(`SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND sql IS NOT NULL ORDER BY rowid ASC`)
+      .all();
+
+    // 2. Ensure all tables exist in Turso
+    if (tables.length) {
+      await tursoPipeline(tables.map((t) => ({ sql: ensureCreateIfNotExists(t.sql) })));
+    }
+
+    // 3. Check if Turso already holds users (live persistent state)
+    const [countRes] = await tursoPipeline([{ sql: 'SELECT COUNT(*) AS c FROM users' }]);
+    const remoteUserCount = Number(countRes?.rows?.[0]?.[0] || 0);
+
+    state.hydrating = true;
+    if (remoteUserCount > 0) {
+      // Pull ALL tables from Turso into local SQLite cleanly
+      const pullRes = await tursoPipeline(tables.map((t) => ({ sql: `SELECT * FROM "${t.name}"` })));
+      db.exec('PRAGMA foreign_keys = OFF;');
+      db.exec('BEGIN;');
+      try {
+        for (let i = 0; i < tables.length; i++) {
+          const tName = tables[i].name;
+          const { cols, rows } = pullRes[i];
+          if (!cols || !cols.length) continue;
+          db.exec(`DELETE FROM "${tName}"`);
+          if (rows.length) {
+            const colList = cols.map((c) => `"${c}"`).join(', ');
+            const placeholders = cols.map(() => '?').join(', ');
+            const ins = db.prepare(`INSERT INTO "${tName}" (${colList}) VALUES (${placeholders})`);
+            for (const row of rows) {
+              ins.run(...row);
+            }
+          }
+        }
+        db.exec('COMMIT;');
+      } catch (swapErr) {
+        db.exec('ROLLBACK;');
+        throw swapErr;
+      } finally {
+        db.exec('PRAGMA foreign_keys = ON;');
+      }
+      console.log(`[Turso] Hydrated ${tables.length} tables from Turso Cloud (${remoteUserCount} users).`);
+    } else {
+      // First-time bootstrap: upload local seeded tables to Turso!
+      const pushStmts = [{ sql: 'PRAGMA foreign_keys = OFF;' }];
+      for (const t of tables) {
+        const rows = db.prepare(`SELECT * FROM "${t.name}"`).all();
+        if (!rows.length) continue;
+        const cols = Object.keys(rows[0]);
+        const colList = cols.map((c) => `"${c}"`).join(', ');
+        const placeholders = cols.map(() => '?').join(', ');
+        const sql = `INSERT OR IGNORE INTO "${t.name}" (${colList}) VALUES (${placeholders})`;
+        for (const r of rows) {
+          pushStmts.push({ sql, args: cols.map((c) => r[c]) });
+        }
+      }
+      // Execute in chunks of 40 so payload stays compact
+      for (let i = 0; i < pushStmts.length; i += 40) {
+        await tursoPipeline(pushStmts.slice(i, i + 40));
+      }
+      console.log(`[Turso] Initialized empty Turso DB with ${tables.length} seeded tables.`);
+    }
+
+    state.hydrating = false;
+    state.active = true;
+    state.lastSyncAt = new Date().toISOString();
+    state.lastError = null;
+    hookSqliteWrites(db);
+    return getTursoStatus();
+  } catch (err) {
+    state.hydrating = false;
+    state.active = false;
+    state.lastError = err.message;
+    console.error('[Turso] Startup connection failed (falling back to local SQLite):', err.message);
+    return getTursoStatus();
+  }
+}
+
+function getTursoStatus() {
+  return {
+    configured: state.configured,
+    active: state.active,
+    mode: state.active ? 'turso_cloud' : 'local_sqlite',
+    last_sync_at: state.lastSyncAt,
+    synced_writes: state.syncedWrites,
+    pending_writes: state.queue.length,
+    last_error: state.lastError,
+  };
+}
+
+module.exports = {
+  bootstrapTurso,
+  flushQueue,
+  getTursoStatus,
+};
