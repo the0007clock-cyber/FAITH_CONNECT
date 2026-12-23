@@ -3029,6 +3029,34 @@
     if ($('#drawer-locate-btn')) $('#drawer-locate-btn').onclick = () => { closeSideMenu(); window.__fcLocate?.(true); };
     if ($('#drawer-faith-btn')) $('#drawer-faith-btn').onclick = () => { closeSideMenu(); showReligionScreen(); };
     if ($('#drawer-theme-btn')) $('#drawer-theme-btn').onclick = () => { closeSideMenu(); openThemeStudio(); };
+    if ($('#drawer-contact-btn')) {
+      $('#drawer-contact-btn').onclick = () => {
+        closeSideMenu();
+        showModal(`
+          <h2>Contact Us</h2>
+          <p class="muted" style="margin-bottom:14px">Have a question about bookings, sacred spaces, vendors, or orders? Reach our team anytime.</p>
+          <div class="lock-note" style="margin-bottom:14px">
+            <div><strong>Support Email:</strong> <a href="mailto:the0007clock@gmail.com" style="color:var(--accent-deep);font-weight:700">the0007clock@gmail.com</a></div>
+            <div class="muted" style="font-size:0.82rem;margin-top:4px">Hours: 8:00 AM – 9:00 PM IST (Mon–Sun)</div>
+          </div>
+          <form id="contact-form" class="form-grid">
+            <label>Your Name <input name="name" value="${esc(state.user?.name || '')}" required></label>
+            <label>Email or Phone <input name="contact" value="${esc(state.user?.email || state.user?.phone || '')}" required></label>
+            <label class="full">Message <textarea name="message" rows="3" placeholder="How can we help you?" required></textarea></label>
+            <button type="submit" class="btn btn-primary full">Send Message via Email</button>
+          </form>
+        `);
+        $('#contact-form').onsubmit = (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          const subj = encodeURIComponent(`FaithConnect Support — ${fd.get('name')}`);
+          const body = encodeURIComponent(`From: ${fd.get('name')} (${fd.get('contact')})\n\n${fd.get('message')}`);
+          window.location.href = `mailto:the0007clock@gmail.com?subject=${subj}&body=${body}`;
+          closeModal();
+          toast('Opening your email app to send your message!', 'success');
+        };
+      };
+    }
     if ($('#drawer-logout-btn')) $('#drawer-logout-btn').onclick = () => { closeSideMenu(); $('#btn-logout')?.click(); };
     if ($('#location-pill')) $('#location-pill').onclick = () => window.__fcLocate?.(true);
 
