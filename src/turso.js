@@ -15,6 +15,7 @@ const state = {
   hydrating: false,
   queue: [],
   flushing: false,
+  flushPromise: null,
   flushTimer: null,
   hooked: false,
 };
@@ -107,30 +108,41 @@ function enqueueWrite(sql, args) {
 }
 
 async function flushQueue() {
-  if (state.flushing || !state.queue.length || !state.active) return;
+  if (!state.active) return;
+  if (state.flushTimer) {
+    clearTimeout(state.flushTimer);
+    state.flushTimer = null;
+  }
+  if (state.flushPromise) {
+    return state.flushPromise;
+  }
+  if (!state.queue.length) return;
   state.flushing = true;
-  while (state.queue.length) {
-    const batch = state.queue.splice(0, 40);
+  state.flushPromise = (async () => {
     try {
-      await tursoPipeline(batch);
-      state.syncedWrites += batch.length;
-      state.lastSyncAt = new Date().toISOString();
-      state.lastError = null;
-    } catch (err) {
-      state.lastError = err.message;
-      console.error('[Turso Sync Error]', err.message);
-      // Avoid infinite memory leak if remote is temporarily unreachable
-      if (state.queue.length < 500) {
-        // Retry once after short pause only for non-syntax network issues
-        if (/HTTP 5|fetch|network|timeout/i.test(err.message)) {
-          state.queue.unshift(...batch);
-          setTimeout(() => flushQueue(), 3000);
-          break;
+      while (state.queue.length) {
+        const batch = state.queue.splice(0, 40);
+        try {
+          await tursoPipeline(batch);
+          state.syncedWrites += batch.length;
+          state.lastSyncAt = new Date().toISOString();
+          state.lastError = null;
+        } catch (err) {
+          state.lastError = err.message;
+          console.error('[Turso Sync Error]', err.message);
+          if (state.queue.length < 500 && /HTTP 5|fetch|network|timeout/i.test(err.message)) {
+            state.queue.unshift(...batch);
+            setTimeout(() => flushQueue(), 3000);
+            break;
+          }
         }
       }
+    } finally {
+      state.flushing = false;
+      state.flushPromise = null;
     }
-  }
-  state.flushing = false;
+  })();
+  return state.flushPromise;
 }
 
 function hookSqliteWrites(db) {
