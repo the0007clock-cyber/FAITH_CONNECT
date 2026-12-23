@@ -10,6 +10,7 @@ const {
   safeParseJSON,
   formatEssential,
   getClergyWithRatings,
+  DEFAULT_PAGE_CONFIGS,
 } = require('./src/db');
 const {
   hashPassword,
@@ -359,16 +360,168 @@ app.post('/api/auth/send-verification', (req, res) => {
     });
   }
 
+  const allowDemoLinks = process.env.DEMO_EMAIL_LINKS === 'true';
   res.status(isNew ? 201 : 200).json({
     sent: true,
-    verify_url: verifyPath,
+    realEmailMode: !allowDemoLinks,
+    verify_url: allowDemoLinks ? verifyPath : undefined,
     email: safe.email,
     phone: safe.phone,
-    message: 'Verification link generated. Demo mode: no external SMTP connected, tap the link below to simulate clicking your email.',
+    message: allowDemoLinks
+      ? 'Demo verification link generated.'
+      : 'Real verification mode is ON. Please use the email + password signup flow so Firebase sends a genuine verification link to your inbox.',
   });
 });
 
-// Step 2: User taps verification link -> verifies account and starts session so they can create a password
+// ============================================================
+// REAL FIREBASE AUTH VERIFICATION (Google accounts:lookup)
+// ============================================================
+const FIREBASE_WEB_API_KEY = (process.env.FIREBASE_API_KEY || 'AIzaSyCocumHKDgfxr9HMWG0NxExckG4wWFrlhQ').trim();
+
+async function verifyFirebaseIdToken(idToken) {
+  if (!idToken || typeof idToken !== 'string') return null;
+  const resp = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ idToken }),
+  });
+  if (!resp.ok) return null;
+  const data = await resp.json().catch(() => null);
+  const fbUser = data && Array.isArray(data.users) ? data.users[0] : null;
+  if (!fbUser || !fbUser.email) return null;
+  return {
+    uid: fbUser.localId,
+    email: String(fbUser.email).toLowerCase(),
+    emailVerified: Boolean(fbUser.emailVerified),
+  };
+}
+
+// Step 1 (Real Email Mode): Save pending customer after Firebase creates account & emails verification link
+app.post('/api/auth/register-real', async (req, res) => {
+  const name = String(req.body.name || '').trim();
+  const rawPhone = String(req.body.phone || '').replace(/\D/g, '');
+  const email = String(req.body.email || '').trim().toLowerCase();
+  const password = String(req.body.password || '');
+  const idToken = String(req.body.idToken || '');
+
+  if (!name || name.length < 2) return res.status(400).json({ error: 'Please enter your full name.' });
+  if (!rawPhone || rawPhone.length < 10) return res.status(400).json({ error: 'Please enter a valid 10-digit phone number.' });
+  if (!email || !email.includes('@')) return res.status(400).json({ error: 'Please enter a valid email address.' });
+  if (password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+
+  const matchedAdmin = db.prepare(`
+    SELECT * FROM users WHERE (LOWER(email) = ? OR phone = ?) AND role IN ('master_admin','sub_admin') LIMIT 1
+  `).get(email, rawPhone);
+  if (matchedAdmin) {
+    return res.status(403).json({ requirePassword: true, error: 'This account is already registered. Please sign in on Password Login.' });
+  }
+
+  let fbInfo = null;
+  if (idToken) {
+    fbInfo = await verifyFirebaseIdToken(idToken).catch(() => null);
+  }
+  const verifiedNow = Boolean(fbInfo && fbInfo.email === email && fbInfo.emailVerified);
+
+  let userRow = db.prepare('SELECT * FROM users WHERE LOWER(email) = ? OR phone = ? LIMIT 1').get(email, rawPhone);
+  let isNew = false;
+  if (!userRow) {
+    isNew = true;
+    const info = db.prepare(`
+      INSERT INTO users (name, email, phone, password_hash, role, status, email_verified, firebase_uid, religion)
+      VALUES (?, ?, ?, ?, 'user', 'active', ?, ?, NULL)
+    `).run(name, email, rawPhone, hashPassword(password), verifiedNow ? 1 : 0, fbInfo ? fbInfo.uid : '');
+    userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid);
+  } else {
+    db.prepare(`
+      UPDATE users SET name=?, phone=?, password_hash=?, firebase_uid=?, email_verified=CASE WHEN ?=1 THEN 1 ELSE email_verified END, updated_at=datetime('now')
+      WHERE id=?
+    `).run(name, rawPhone, hashPassword(password), fbInfo ? fbInfo.uid : (userRow.firebase_uid || ''), verifiedNow ? 1 : 0, userRow.id);
+    userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userRow.id);
+  }
+
+  const safe = sanitizeUser(userRow);
+  broadcastAdmin(isNew ? 'customer_joined' : 'customer_updated', {
+    customer: { id: safe.id, name: safe.name, email: safe.email, phone: safe.phone, email_verified: safe.email_verified, religion: safe.religion, created_at: safe.created_at },
+    religion_counts: getReligionCounts(),
+  });
+  logAudit({ actor: safe, action: isNew ? 'CUSTOMER_JOINED' : 'CUSTOMER_REVERIFY_SENT', targetType: 'user', targetId: safe.id, details: `${safe.name} (${safe.phone}, ${safe.email}) — real email verification ${verifiedNow ? 'confirmed' : 'sent to inbox'}.` });
+
+  if (verifiedNow) {
+    const token = issueSession(res, userRow);
+    return res.status(200).json({ ok: true, verified: true, user: safe, token });
+  }
+  res.status(isNew ? 201 : 200).json({
+    ok: true,
+    verified: false,
+    email: safe.email,
+    message: `Verification email sent to ${safe.email}. Open your inbox (check Spam too), click the link, then tap "I Verified My Email".`,
+  });
+});
+
+// Step 2 (Real Email Mode): Confirm real Firebase emailVerified status server-side
+app.post('/api/auth/confirm-firebase-email', async (req, res) => {
+  const idToken = String(req.body.idToken || '');
+  if (!idToken) return res.status(400).json({ error: 'Firebase verification token is missing. Please sign in or resend the email.' });
+
+  const fbInfo = await verifyFirebaseIdToken(idToken).catch(() => null);
+  if (!fbInfo) return res.status(401).json({ error: 'Could not verify token with Firebase. Please try again.' });
+  if (!fbInfo.emailVerified) {
+    return res.status(403).json({
+      verified: false,
+      error: `Email ${fbInfo.email} is not verified yet. Please click the verification link in your inbox (or Spam folder) first.`,
+    });
+  }
+
+  let userRow = db.prepare('SELECT * FROM users WHERE LOWER(email) = ? LIMIT 1').get(fbInfo.email);
+  if (!userRow) {
+    const info = db.prepare(`
+      INSERT INTO users (name, email, phone, password_hash, role, status, email_verified, firebase_uid, religion)
+      VALUES (?, ?, NULL, ?, 'user', 'active', 1, ?, NULL)
+    `).run(fbInfo.email.split('@')[0], fbInfo.email, hashPassword(crypto.randomBytes(16).toString('hex')), fbInfo.uid);
+    userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid);
+  } else {
+    db.prepare(`UPDATE users SET email_verified = 1, firebase_uid = ?, updated_at = datetime('now') WHERE id = ?`).run(fbInfo.uid, userRow.id);
+    userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userRow.id);
+  }
+
+  if (userRow.status !== 'active') return res.status(403).json({ error: 'This account has been suspended.' });
+  const token = issueSession(res, userRow);
+  const safe = sanitizeUser(userRow);
+
+  broadcastAdmin('customer_updated', {
+    customer: { id: safe.id, name: safe.name, email: safe.email, phone: safe.phone, email_verified: true, religion: safe.religion },
+    religion_counts: getReligionCounts(),
+  });
+  logAudit({ actor: safe, action: 'EMAIL_VERIFIED_REAL', targetType: 'user', targetId: safe.id, details: `${safe.name} verified ${safe.email} via Firebase Auth.` });
+
+  res.json({ ok: true, verified: true, user: safe, token });
+});
+
+// Allow returning users who authenticated or reset password via Firebase Auth to open a backend session
+app.post('/api/auth/firebase-login', async (req, res) => {
+  const idToken = String(req.body.idToken || '');
+  const fbInfo = await verifyFirebaseIdToken(idToken).catch(() => null);
+  if (!fbInfo) return res.status(401).json({ error: 'Invalid Firebase login token.' });
+  if (!fbInfo.emailVerified) {
+    return res.status(403).json({ needVerification: true, email: fbInfo.email, error: `Please verify ${fbInfo.email} from your inbox before logging in.` });
+  }
+  let userRow = db.prepare('SELECT * FROM users WHERE LOWER(email) = ? LIMIT 1').get(fbInfo.email);
+  if (!userRow) {
+    const info = db.prepare(`
+      INSERT INTO users (name, email, phone, password_hash, role, status, email_verified, firebase_uid, religion)
+      VALUES (?, ?, NULL, ?, 'user', 'active', 1, ?, NULL)
+    `).run(fbInfo.email.split('@')[0], fbInfo.email, hashPassword(crypto.randomBytes(16).toString('hex')), fbInfo.uid);
+    userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid);
+  } else if (!userRow.email_verified || !userRow.firebase_uid) {
+    db.prepare(`UPDATE users SET email_verified = 1, firebase_uid = ?, updated_at = datetime('now') WHERE id = ?`).run(fbInfo.uid, userRow.id);
+    userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userRow.id);
+  }
+  if (userRow.status !== 'active') return res.status(403).json({ error: 'This account has been suspended.' });
+  const token = issueSession(res, userRow);
+  res.json({ user: sanitizeUser(userRow), token });
+});
+
+// Step 2: Legacy/optional backend verify token endpoint
 app.post('/api/auth/verify-link', (req, res) => {
   const tokenStr = String(req.body.token || '').trim();
   if (!tokenStr) return res.status(400).json({ error: 'Verification token is required.' });
@@ -426,7 +579,7 @@ app.post('/api/auth/set-password', requireAuth, (req, res) => {
   res.json({ ok: true, user: sanitizeUser(userRow) });
 });
 
-// Forgot Password via Verified Email Link
+// Forgot Password via Real Verified Email (no fake link returned unless DEMO_EMAIL_LINKS=true)
 app.post('/api/auth/forgot-password', (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase();
   if (!email || !email.includes('@')) {
@@ -434,27 +587,34 @@ app.post('/api/auth/forgot-password', (req, res) => {
   }
   const userRow = db.prepare('SELECT * FROM users WHERE LOWER(email) = ? LIMIT 1').get(email);
   if (!userRow) {
-    return res.status(404).json({ error: 'No account found with this email address.' });
+    return res.json({ sent: true, realEmailMode: true, email, message: 'If this email is registered and verified, a real password reset link has been sent to your inbox.' });
   }
   if (!userRow.email_verified) {
     return res.status(403).json({ error: 'This email is not verified yet. Complete email verification first.' });
   }
 
-  const rToken = createAuthToken(userRow.id, 'reset', 30);
-  const resetPath = `/?reset_token=${rToken}`;
+  const allowDemoLinks = process.env.DEMO_EMAIL_LINKS === 'true';
+  let resetPath;
+  if (allowDemoLinks) {
+    const rToken = createAuthToken(userRow.id, 'reset', 30);
+    resetPath = `/?reset_token=${rToken}`;
+  }
   logAudit({
     actor: sanitizeUser(userRow),
     action: 'PASSWORD_RESET_REQUESTED',
     targetType: 'auth',
     targetId: userRow.id,
-    details: `Password reset link issued to verified email ${userRow.email}.`,
+    details: `Password reset requested for verified email ${userRow.email}.`,
   });
 
   res.json({
     sent: true,
-    reset_url: resetPath,
+    realEmailMode: !allowDemoLinks,
+    reset_url: allowDemoLinks ? resetPath : undefined,
     email: userRow.email,
-    message: 'Password reset link generated for your verified email. Demo mode: tap the link below to reset now.',
+    message: allowDemoLinks
+      ? 'Demo reset link generated.'
+      : 'Check your inbox (and Spam folder) for the real Firebase password reset link.',
   });
 });
 
@@ -612,12 +772,28 @@ function isFeatureEnabled(key) {
   return row ? row.value === 'true' : true;
 }
 
+function getPageConfigs() {
+  const rows = db.prepare('SELECT page_key, config_json, updated_at FROM page_configs').all();
+  const pages = {};
+  for (const [k, def] of Object.entries(DEFAULT_PAGE_CONFIGS)) {
+    pages[k] = JSON.parse(JSON.stringify(def));
+  }
+  for (const r of rows) {
+    const parsed = safeParseJSON(r.config_json, null);
+    if (parsed && typeof parsed === 'object') {
+      pages[r.page_key] = { ...(pages[r.page_key] || {}), ...parsed };
+    }
+  }
+  return { pages };
+}
+
 app.get('/api/stream', (_req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
   res.write(`event: features_updated\ndata: ${JSON.stringify(getFeatureFlags())}\n\n`);
+  res.write(`event: pages_updated\ndata: ${JSON.stringify(getPageConfigs())}\n\n`);
   publicSseClients.add(res);
   const hb = setInterval(() => {
     try { res.write(': ping\n\n'); } catch { clearInterval(hb); publicSseClients.delete(res); }
@@ -627,6 +803,10 @@ app.get('/api/stream', (_req, res) => {
 
 app.get('/api/features', (_req, res) => {
   res.json(getFeatureFlags());
+});
+
+app.get('/api/page-config', (_req, res) => {
+  res.json(getPageConfigs());
 });
 
 // ============================================================
@@ -735,43 +915,58 @@ app.post('/api/places/:id/checkin', requireAuth, (req, res) => {
     });
   }
 
-  const pool = [
-    { pct: 2, w: 50 },
-    { pct: 3, w: 30 },
-    { pct: 5, w: 15 },
-    { pct: 0, w: 5 },
-  ];
-  let r = Math.random() * 100;
-  let pick = pool[0];
-  for (const p of pool) {
-    if (r < p.w) {
-      pick = p;
+  const rules = db.prepare(`
+    SELECT * FROM coupon_rules
+    WHERE active = 1 AND (religion = 'all' OR religion = ?) AND weight > 0
+    ORDER BY weight DESC, id ASC
+  `).all(place.religion);
+
+  if (!rules.length) {
+    return res.json({ won: false, message: 'Thank you for checking in! No active coupon rewards are configured right now.' });
+  }
+
+  const totalWeight = rules.reduce((s, x) => s + Number(x.weight || 0), 0);
+  let r = Math.random() * totalWeight;
+  let pick = rules[0];
+  for (const rule of rules) {
+    if (r < Number(rule.weight)) {
+      pick = rule;
       break;
     }
-    r -= p.w;
+    r -= Number(rule.weight);
   }
 
-  if (!pick.pct) {
-    return res.json({ won: false, message: 'Thank you for checking in! Better luck for a coupon next time.' });
+  if (!Number(pick.pct)) {
+    return res.json({ won: false, rarity_tier: pick.rarity_tier, message: pick.label || 'Thank you for checking in! Better luck next time.' });
   }
 
-  const code = 'FC' + crypto.randomBytes(3).toString('hex').toUpperCase();
-  const expiresAt = new Date(Date.now() + 15 * 864e5).toISOString().slice(0, 10);
+  const prefix = String(pick.prefix || 'FC').replace(/[^A-Z0-9]/gi, '').toUpperCase() || 'FC';
+  const code = prefix + crypto.randomBytes(3).toString('hex').toUpperCase();
+  const days = Math.max(1, Number(pick.validity_days || 15));
+  const expiresAt = new Date(Date.now() + days * 864e5).toISOString().slice(0, 10);
   db.prepare(`
-    INSERT INTO coupons (user_id, religion, place_id, place_name, code, pct, expires_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(req.user.id, place.religion, place.id, place.name, code, pick.pct, expiresAt);
+    INSERT INTO coupons (user_id, religion, place_id, place_name, code, pct, rarity_tier, label, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(req.user.id, place.religion, place.id, place.name, code, Number(pick.pct), pick.rarity_tier || 'Common', pick.label || `${pick.pct}% Off`, expiresAt);
 
   res.json({
     won: true,
-    coupon: { code, pct: pick.pct, expires_at: expiresAt, place_name: place.name, religion: place.religion },
-    message: `Blessed! You unlocked a ${pick.pct}% off coupon (${code}).`,
+    coupon: { code, pct: Number(pick.pct), rarity_tier: pick.rarity_tier, label: pick.label, expires_at: expiresAt, place_name: place.name, religion: place.religion },
+    message: `[${pick.rarity_tier}] ${pick.label}! Code: ${code} (${pick.pct}% off).`,
   });
 });
 
 app.get('/api/coupons/mine', requireAuth, (req, res) => {
   const rows = db.prepare('SELECT * FROM coupons WHERE user_id = ? ORDER BY id DESC').all(req.user.id);
-  res.json({ coupons: rows });
+  const today = new Date().toISOString().slice(0, 10);
+  const rel = req.user.religion || 'hindu';
+  const promos = db.prepare(`
+    SELECT id, code, religion, pct, min_order, max_uses, used_count, expires_at, notes
+    FROM promo_codes
+    WHERE active = 1 AND expires_at >= ? AND used_count < max_uses AND (religion = 'all' OR religion = ?)
+    ORDER BY pct DESC
+  `).all(today, rel);
+  res.json({ coupons: rows, promo_codes: promos });
 });
 
 // ============================================================
@@ -916,14 +1111,26 @@ app.post('/api/orders', requireAuth, (req, res) => {
 
   let discount = 0;
   let appliedCoupon = null;
+  let appliedPromo = null;
   if (couponCode) {
+    const today = new Date().toISOString().slice(0, 10);
     const cp = db.prepare('SELECT * FROM coupons WHERE UPPER(code) = ? AND user_id = ? AND used = 0').get(couponCode, req.user.id);
-    if (!cp) return res.status(400).json({ error: 'Coupon is invalid or already used.' });
-    if (cp.expires_at < new Date().toISOString().slice(0, 10)) {
-      return res.status(400).json({ error: 'Coupon has expired.' });
+    if (cp) {
+      if (cp.expires_at < today) {
+        return res.status(400).json({ error: 'Coupon has expired.' });
+      }
+      discount = Math.round((subtotal * cp.pct) / 100);
+      appliedCoupon = cp;
+    } else {
+      const pr = db.prepare('SELECT * FROM promo_codes WHERE UPPER(code) = ? AND active = 1').get(couponCode);
+      if (!pr) return res.status(400).json({ error: 'Coupon or promo code is invalid or already used.' });
+      if (pr.expires_at < today) return res.status(400).json({ error: 'This promo code has expired.' });
+      if (pr.used_count >= pr.max_uses) return res.status(400).json({ error: 'This promo code has reached its usage limit.' });
+      if (pr.religion !== 'all' && pr.religion !== religion) return res.status(400).json({ error: `This promo code is only for ${pr.religion} store orders.` });
+      if (subtotal < Number(pr.min_order || 0)) return res.status(400).json({ error: `Minimum order ₹${pr.min_order} required for ${pr.code}.` });
+      discount = Math.round((subtotal * pr.pct) / 100);
+      appliedPromo = pr;
     }
-    discount = Math.round((subtotal * cp.pct) / 100);
-    appliedCoupon = cp;
   }
 
   const total = Math.max(0, subtotal - discount);
@@ -938,7 +1145,7 @@ app.post('/api/orders', requireAuth, (req, res) => {
     JSON.stringify(resolvedItems),
     subtotal,
     discount,
-    appliedCoupon ? appliedCoupon.code : null,
+    appliedCoupon ? appliedCoupon.code : (appliedPromo ? appliedPromo.code : null),
     total,
     address,
     paymentMode
@@ -946,6 +1153,9 @@ app.post('/api/orders', requireAuth, (req, res) => {
 
   if (appliedCoupon) {
     db.prepare('UPDATE coupons SET used = 1 WHERE id = ?').run(appliedCoupon.id);
+  }
+  if (appliedPromo) {
+    db.prepare('UPDATE promo_codes SET used_count = used_count + 1 WHERE id = ?').run(appliedPromo.id);
   }
 
   const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(info.lastInsertRowid);
@@ -971,6 +1181,8 @@ app.get('/api/admin/overview', requireAdmin, (req, res) => {
     clergy: db.prepare('SELECT COUNT(*) AS c FROM clergy').get().c,
     services: db.prepare('SELECT COUNT(*) AS c FROM services').get().c,
     essentials: db.prepare('SELECT COUNT(*) AS c FROM essentials').get().c,
+    vendors: db.prepare('SELECT COUNT(*) AS c FROM vendors').get().c,
+    promo_codes: db.prepare('SELECT COUNT(*) AS c FROM promo_codes WHERE active = 1').get().c,
     bookings: db.prepare('SELECT COUNT(*) AS c FROM bookings').get().c,
     orders: db.prepare('SELECT COUNT(*) AS c FROM orders').get().c,
     coupons: db.prepare('SELECT COUNT(*) AS c FROM coupons').get().c,
@@ -1525,6 +1737,282 @@ app.patch('/api/admin/orders/:id', requireAdmin, requirePerm('orders'), (req, re
 
 app.get('/api/admin/coupons', requireAdmin, (_req, res) => {
   res.json({ coupons: db.prepare('SELECT * FROM coupons ORDER BY id DESC LIMIT 100').all() });
+});
+
+// ============================================================
+// ADMIN CRUD: FULLY CONTROLLED COUPON RULES (Rarity / Odds) & PROMO CODES
+// ============================================================
+const VALID_SCOPES = ['all', 'hindu', 'muslim', 'sikh', 'christian'];
+
+app.get('/api/admin/coupon-rules', requireAdmin, (_req, res) => {
+  const rules = db.prepare('SELECT * FROM coupon_rules ORDER BY active DESC, weight DESC, id ASC').all();
+  res.json({ rules });
+});
+
+app.post('/api/admin/coupon-rules', requireAdmin, requirePerm('coupons'), (req, res) => {
+  const b = req.body;
+  const label = String(b.label || '').trim();
+  if (!label) return res.status(400).json({ error: 'Reward label is required.' });
+  const religion = VALID_SCOPES.includes(b.religion) ? b.religion : 'all';
+  const pct = Math.max(0, Math.min(90, Math.round(Number(b.pct || 0))));
+  const weight = Math.max(0.01, Number(b.weight || 10));
+  const rarityTier = String(b.rarity_tier || 'Common').trim();
+  const validityDays = Math.max(0, Math.round(Number(b.validity_days ?? 15)));
+  const prefix = String(b.prefix || 'FC').replace(/[^A-Z0-9]/gi, '').toUpperCase() || 'FC';
+  const active = b.active === false ? 0 : 1;
+
+  const info = db.prepare(`
+    INSERT INTO coupon_rules (religion, label, pct, weight, rarity_tier, validity_days, prefix, active)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(religion, label, pct, weight, rarityTier, validityDays, prefix, active);
+  logAudit({ actor: req.user, action: 'COUPON_RULE_CREATED', targetType: 'coupon_rule', targetId: info.lastInsertRowid, details: `Added coupon tier "${label}" (${pct}%, weight ${weight}, ${rarityTier}).` });
+  res.status(201).json({ rule: db.prepare('SELECT * FROM coupon_rules WHERE id = ?').get(info.lastInsertRowid) });
+});
+
+app.patch('/api/admin/coupon-rules/:id', requireAdmin, requirePerm('coupons'), (req, res) => {
+  const id = Number(req.params.id);
+  const ex = db.prepare('SELECT * FROM coupon_rules WHERE id = ?').get(id);
+  if (!ex) return res.status(404).json({ error: 'Coupon rule not found.' });
+  const b = req.body;
+  const religion = b.religion && VALID_SCOPES.includes(b.religion) ? b.religion : ex.religion;
+  const label = b.label !== undefined ? String(b.label).trim() : ex.label;
+  const pct = b.pct !== undefined ? Math.max(0, Math.min(90, Math.round(Number(b.pct)))) : ex.pct;
+  const weight = b.weight !== undefined ? Math.max(0.01, Number(b.weight)) : ex.weight;
+  const rarityTier = b.rarity_tier !== undefined ? String(b.rarity_tier).trim() : ex.rarity_tier;
+  const validityDays = b.validity_days !== undefined ? Math.max(0, Math.round(Number(b.validity_days))) : ex.validity_days;
+  const prefix = b.prefix !== undefined ? (String(b.prefix).replace(/[^A-Z0-9]/gi, '').toUpperCase() || 'FC') : ex.prefix;
+  const active = b.active !== undefined ? (b.active ? 1 : 0) : ex.active;
+
+  db.prepare(`
+    UPDATE coupon_rules SET religion=?, label=?, pct=?, weight=?, rarity_tier=?, validity_days=?, prefix=?, active=?
+    WHERE id=?
+  `).run(religion, label, pct, weight, rarityTier, validityDays, prefix, active, id);
+  logAudit({ actor: req.user, action: 'COUPON_RULE_UPDATED', targetType: 'coupon_rule', targetId: id, details: `Updated "${label}" (${pct}%, weight ${weight}, active: ${active}).` });
+  res.json({ rule: db.prepare('SELECT * FROM coupon_rules WHERE id = ?').get(id) });
+});
+
+app.delete('/api/admin/coupon-rules/:id', requireAdmin, requirePerm('coupons'), (req, res) => {
+  const id = Number(req.params.id);
+  db.prepare('DELETE FROM coupon_rules WHERE id = ?').run(id);
+  logAudit({ actor: req.user, action: 'COUPON_RULE_DELETED', targetType: 'coupon_rule', targetId: id, details: `Deleted coupon rule #${id}.` });
+  res.json({ deleted: true });
+});
+
+app.post('/api/admin/coupon-rules/test-roll', requireAdmin, (req, res) => {
+  const rel = VALID_RELIGIONS.includes(req.body.religion) ? req.body.religion : 'hindu';
+  const rules = db.prepare(`SELECT * FROM coupon_rules WHERE active = 1 AND (religion = 'all' OR religion = ?) AND weight > 0`).all(rel);
+  if (!rules.length) return res.json({ result: null, message: 'No active rules.' });
+  const total = rules.reduce((s, r) => s + Number(r.weight), 0);
+  let rnd = Math.random() * total;
+  let pick = rules[0];
+  for (const r of rules) {
+    if (rnd < Number(r.weight)) { pick = r; break; }
+    rnd -= Number(r.weight);
+  }
+  const prob = Number(pick.weight) / total;
+  res.json({
+    result: pick,
+    chance_pct: Number((prob * 100).toFixed(2)),
+    odds_one_in: prob > 0 ? Math.max(1, Math.round(1 / prob)) : 0,
+  });
+});
+
+app.get('/api/admin/promo-codes', requireAdmin, (_req, res) => {
+  res.json({ promo_codes: db.prepare('SELECT * FROM promo_codes ORDER BY id DESC').all() });
+});
+
+app.post('/api/admin/promo-codes', requireAdmin, requirePerm('coupons'), (req, res) => {
+  const b = req.body;
+  const code = String(b.code || '').replace(/[^A-Z0-9_-]/gi, '').toUpperCase();
+  if (!code || code.length < 3) return res.status(400).json({ error: 'Code must be at least 3 letters/numbers.' });
+  const religion = VALID_SCOPES.includes(b.religion) ? b.religion : 'all';
+  const pct = Math.max(1, Math.min(90, Math.round(Number(b.pct || 5))));
+  const minOrder = Math.max(0, Math.round(Number(b.min_order || 0)));
+  const maxUses = Math.max(1, Math.round(Number(b.max_uses || 100)));
+  const expiresAt = String(b.expires_at || new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10));
+  const active = b.active === false ? 0 : 1;
+  const notes = String(b.notes || '').trim();
+  try {
+    const info = db.prepare(`
+      INSERT INTO promo_codes (code, religion, pct, min_order, max_uses, expires_at, active, notes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(code, religion, pct, minOrder, maxUses, expiresAt, active, notes);
+    logAudit({ actor: req.user, action: 'PROMO_CODE_CREATED', targetType: 'promo_code', targetId: info.lastInsertRowid, details: `Created promo ${code} (${pct}% off, max ${maxUses} uses).` });
+    res.status(201).json({ promo: db.prepare('SELECT * FROM promo_codes WHERE id = ?').get(info.lastInsertRowid) });
+  } catch (err) {
+    if (String(err.message).includes('UNIQUE')) return res.status(409).json({ error: 'This promo code already exists.' });
+    res.status(500).json({ error: 'Could not create promo code.' });
+  }
+});
+
+app.patch('/api/admin/promo-codes/:id', requireAdmin, requirePerm('coupons'), (req, res) => {
+  const id = Number(req.params.id);
+  const ex = db.prepare('SELECT * FROM promo_codes WHERE id = ?').get(id);
+  if (!ex) return res.status(404).json({ error: 'Promo code not found.' });
+  const b = req.body;
+  db.prepare(`
+    UPDATE promo_codes SET religion=?, pct=?, min_order=?, max_uses=?, expires_at=?, active=?, notes=?
+    WHERE id=?
+  `).run(
+    b.religion && VALID_SCOPES.includes(b.religion) ? b.religion : ex.religion,
+    b.pct !== undefined ? Math.max(1, Math.min(90, Math.round(Number(b.pct)))) : ex.pct,
+    b.min_order !== undefined ? Math.max(0, Math.round(Number(b.min_order))) : ex.min_order,
+    b.max_uses !== undefined ? Math.max(1, Math.round(Number(b.max_uses))) : ex.max_uses,
+    b.expires_at ?? ex.expires_at,
+    b.active !== undefined ? (b.active ? 1 : 0) : ex.active,
+    b.notes ?? ex.notes,
+    id
+  );
+  res.json({ promo: db.prepare('SELECT * FROM promo_codes WHERE id = ?').get(id) });
+});
+
+app.delete('/api/admin/promo-codes/:id', requireAdmin, requirePerm('coupons'), (req, res) => {
+  db.prepare('DELETE FROM promo_codes WHERE id = ?').run(Number(req.params.id));
+  res.json({ deleted: true });
+});
+
+// ============================================================
+// ADMIN CRUD: VENDORS MANAGEMENT NETWORK
+// ============================================================
+function requireVendorPerm(req, res, next) {
+  if (hasPermission(req.user, 'vendors') || hasPermission(req.user, 'essentials')) return next();
+  return res.status(403).json({ error: 'You need vendors or essentials permission.' });
+}
+
+app.get('/api/admin/vendors', requireAdmin, (_req, res) => {
+  res.json({ vendors: db.prepare('SELECT * FROM vendors ORDER BY id DESC').all() });
+});
+
+app.post('/api/admin/vendors', requireAdmin, requireVendorPerm, (req, res) => {
+  const b = req.body;
+  const name = String(b.name || '').trim();
+  const businessName = String(b.business_name || '').trim();
+  if (!name || !businessName) return res.status(400).json({ error: 'Owner name and business name are required.' });
+  const religion = VALID_SCOPES.includes(b.religion) ? b.religion : 'all';
+  const status = ['online', 'offline', 'pending'].includes(b.status) ? b.status : 'online';
+  const info = db.prepare(`
+    INSERT INTO vendors (name, business_name, category, religion, phone, email, address, photo, rating, verified, status, notes)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    name,
+    businessName,
+    String(b.category || 'Samagri Supplier').trim(),
+    religion,
+    String(b.phone || '').trim(),
+    String(b.email || '').trim(),
+    String(b.address || '').trim(),
+    String(b.photo || '/assets/essentials.jpg').trim(),
+    Math.max(1, Math.min(5, Number(b.rating || 4.8))),
+    b.verified === false ? 0 : 1,
+    status,
+    String(b.notes || '').trim()
+  );
+  logAudit({ actor: req.user, action: 'VENDOR_CREATED', targetType: 'vendor', targetId: info.lastInsertRowid, details: `Added vendor "${businessName}" (${religion}).` });
+  res.status(201).json({ vendor: db.prepare('SELECT * FROM vendors WHERE id = ?').get(info.lastInsertRowid) });
+});
+
+app.patch('/api/admin/vendors/:id', requireAdmin, requireVendorPerm, (req, res) => {
+  const id = Number(req.params.id);
+  const ex = db.prepare('SELECT * FROM vendors WHERE id = ?').get(id);
+  if (!ex) return res.status(404).json({ error: 'Vendor not found.' });
+  const b = req.body;
+  db.prepare(`
+    UPDATE vendors SET name=?, business_name=?, category=?, religion=?, phone=?, email=?, address=?, photo=?, rating=?, verified=?, status=?, notes=?
+    WHERE id=?
+  `).run(
+    b.name ?? ex.name,
+    b.business_name ?? ex.business_name,
+    b.category ?? ex.category,
+    b.religion && VALID_SCOPES.includes(b.religion) ? b.religion : ex.religion,
+    b.phone ?? ex.phone,
+    b.email ?? ex.email,
+    b.address ?? ex.address,
+    b.photo ?? ex.photo,
+    b.rating !== undefined ? Math.max(1, Math.min(5, Number(b.rating))) : ex.rating,
+    b.verified !== undefined ? (b.verified ? 1 : 0) : ex.verified,
+    b.status && ['online', 'offline', 'pending'].includes(b.status) ? b.status : ex.status,
+    b.notes ?? ex.notes,
+    id
+  );
+  logAudit({ actor: req.user, action: 'VENDOR_UPDATED', targetType: 'vendor', targetId: id, details: `Updated vendor "${b.business_name ?? ex.business_name}".` });
+  res.json({ vendor: db.prepare('SELECT * FROM vendors WHERE id = ?').get(id) });
+});
+
+app.delete('/api/admin/vendors/:id', requireAdmin, requireVendorPerm, (req, res) => {
+  const id = Number(req.params.id);
+  db.prepare('DELETE FROM vendors WHERE id = ?').run(id);
+  logAudit({ actor: req.user, action: 'VENDOR_DELETED', targetType: 'vendor', targetId: id, details: `Removed vendor #${id}.` });
+  res.json({ deleted: true });
+});
+
+// ============================================================
+// ADMIN CRUD: PAGE STUDIO (Login Page, Religion Picker, Home & Banners)
+// ============================================================
+function requirePagesPerm(req, res, next) {
+  if (req.user.role === 'master_admin' || hasPermission(req.user, 'pages')) return next();
+  logAudit({
+    actor: req.user,
+    action: 'BLOCKED_PAGE_EDIT',
+    targetType: 'page_config',
+    targetId: req.params.page || '',
+    details: 'Sub-admin attempted to edit site page settings without pages permission.',
+    allowed: 0,
+  });
+  return res.status(403).json({ error: 'Only Master Admin or admins with Pages Studio permission can edit site pages.' });
+}
+
+app.put('/api/admin/page-config/:page', requireAdmin, requirePagesPerm, (req, res) => {
+  const pageKey = String(req.params.page || '').trim().toLowerCase();
+  if (!Object.prototype.hasOwnProperty.call(DEFAULT_PAGE_CONFIGS, pageKey)) {
+    return res.status(404).json({ error: 'Unknown page key.' });
+  }
+  const incoming = req.body && typeof req.body.config === 'object' && req.body.config !== null ? req.body.config : req.body;
+  if (!incoming || typeof incoming !== 'object') {
+    return res.status(400).json({ error: 'Valid config object required.' });
+  }
+  const merged = { ...DEFAULT_PAGE_CONFIGS[pageKey], ...incoming };
+  db.prepare(`
+    INSERT INTO page_configs (page_key, config_json, updated_at)
+    VALUES (?, ?, datetime('now'))
+    ON CONFLICT(page_key) DO UPDATE SET config_json = excluded.config_json, updated_at = datetime('now')
+  `).run(pageKey, JSON.stringify(merged));
+
+  const payload = getPageConfigs();
+  logAudit({
+    actor: req.user,
+    action: 'PAGE_CONFIG_UPDATED',
+    targetType: 'page_config',
+    targetId: pageKey,
+    details: `Updated "${pageKey}" page content & visual layout live.`,
+  });
+  broadcastPublic('pages_updated', payload);
+  broadcastAdmin('pages_updated', payload);
+  res.json({ page: pageKey, config: payload.pages[pageKey], pages: payload.pages });
+});
+
+app.post('/api/admin/page-config/:page/reset', requireAdmin, requirePagesPerm, (req, res) => {
+  const pageKey = String(req.params.page || '').trim().toLowerCase();
+  if (!Object.prototype.hasOwnProperty.call(DEFAULT_PAGE_CONFIGS, pageKey)) {
+    return res.status(404).json({ error: 'Unknown page key.' });
+  }
+  const def = DEFAULT_PAGE_CONFIGS[pageKey];
+  db.prepare(`
+    INSERT INTO page_configs (page_key, config_json, updated_at)
+    VALUES (?, ?, datetime('now'))
+    ON CONFLICT(page_key) DO UPDATE SET config_json = excluded.config_json, updated_at = datetime('now')
+  `).run(pageKey, JSON.stringify(def));
+
+  const payload = getPageConfigs();
+  logAudit({
+    actor: req.user,
+    action: 'PAGE_CONFIG_RESET',
+    targetType: 'page_config',
+    targetId: pageKey,
+    details: `Reset "${pageKey}" page back to defaults.`,
+  });
+  broadcastPublic('pages_updated', payload);
+  broadcastAdmin('pages_updated', payload);
+  res.json({ page: pageKey, config: payload.pages[pageKey], pages: payload.pages });
 });
 
 // Express 5 error handler

@@ -1,5 +1,5 @@
 // FaithConnect Firebase Web SDK Integration (faithconnect-8cb01)
-// Uses official Firebase modular CDN imports — zero build step required.
+// Real Email Verification & Password Reset via Firebase Auth + Firestore mirroring.
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js';
 import { getAnalytics, isSupported as analyticsSupported } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-analytics.js';
 import {
@@ -33,29 +33,67 @@ const db = getFirestore(app);
 let analytics = null;
 
 analyticsSupported()
-  .then((ok) => {
-    if (ok) analytics = getAnalytics(app);
-  })
+  .then((ok) => { if (ok) analytics = getAnalytics(app); })
   .catch(() => {});
 
-async function trySendVerificationEmail(email, tempPassword) {
+async function registerAndSendEmail(email, password) {
   try {
-    const cred = await createUserWithEmailAndPassword(auth, email, tempPassword);
+    const cred = await createUserWithEmailAndPassword(auth, email, password);
     await sendEmailVerification(cred.user);
-    return { ok: true, uid: cred.user.uid, emailSent: true };
+    const idToken = await cred.user.getIdToken(true);
+    return { ok: true, uid: cred.user.uid, emailVerified: cred.user.emailVerified, idToken, emailSent: true };
   } catch (err) {
-    // If user already exists in Firebase Auth, sign in and resend verification if needed
     if (err && err.code === 'auth/email-already-in-use') {
       try {
-        const cred = await signInWithEmailAndPassword(auth, email, tempPassword);
-        if (!cred.user.emailVerified) await sendEmailVerification(cred.user);
-        return { ok: true, uid: cred.user.uid, emailSent: !cred.user.emailVerified, alreadyExists: true };
+        const cred = await signInWithEmailAndPassword(auth, email, password);
+        if (!cred.user.emailVerified) {
+          await sendEmailVerification(cred.user);
+        }
+        const idToken = await cred.user.getIdToken(true);
+        return {
+          ok: true,
+          uid: cred.user.uid,
+          emailVerified: cred.user.emailVerified,
+          idToken,
+          emailSent: !cred.user.emailVerified,
+          alreadyExists: true,
+        };
       } catch (inner) {
         return { ok: false, code: inner?.code || err.code, message: inner?.message || err.message };
       }
     }
-    return { ok: false, code: err?.code || 'unknown', message: err?.message || 'Firebase Auth unavailable' };
+    return { ok: false, code: err?.code || 'unknown', message: err?.message || 'Could not send verification email.' };
   }
+}
+
+async function reloadAndGetIdToken() {
+  const user = auth.currentUser;
+  if (!user) return { ok: false, error: 'Session expired. Please sign in with your email and password.' };
+  await user.reload();
+  const idToken = await user.getIdToken(true);
+  return { ok: true, emailVerified: Boolean(user.emailVerified), email: user.email, uid: user.uid, idToken };
+}
+
+async function resendEmailVerification() {
+  const user = auth.currentUser;
+  if (!user) return { ok: false, error: 'Please submit your email & password first to resend.' };
+  await sendEmailVerification(user);
+  return { ok: true };
+}
+
+async function signInFirebase(email, password) {
+  try {
+    const cred = await signInWithEmailAndPassword(auth, email, password);
+    await cred.user.reload();
+    const idToken = await cred.user.getIdToken(true);
+    return { ok: true, emailVerified: Boolean(cred.user.emailVerified), uid: cred.user.uid, idToken };
+  } catch (err) {
+    return { ok: false, code: err?.code || 'unknown', message: err?.message || 'Firebase sign-in failed.' };
+  }
+}
+
+async function trySendVerificationEmail(email, password) {
+  return registerAndSendEmail(email, password);
 }
 
 async function trySendPasswordReset(email) {
@@ -94,6 +132,10 @@ window.FaithFirebase = {
   hasAnalytics: () => Boolean(analytics),
   auth,
   db,
+  registerAndSendEmail,
+  reloadAndGetIdToken,
+  resendEmailVerification,
+  signInFirebase,
   trySendVerificationEmail,
   trySendPasswordReset,
   syncCustomerProfile,

@@ -7,27 +7,28 @@
   <meta name="description" content="FaithConnect unites Hindu, Muslim, Sikh, and Christian worship spaces, live timings, verified clergy bookings, community feed, multi-quality essentials, payment gateways, and secure multi-level administration.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Lora:ital,wght@0,400;0,600;1,400&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Lora:ital,wght@0,400;0,600;1,400&family=Noto+Sans+Arabic:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="/css/styles.css">
 </head>
 <body data-faith="hindu">
   <div id="toast-container" aria-live="polite"></div>
 
-  <!-- AUTH OVERLAY (No OTP: Verification Link + Password + Verified Email Reset) -->
+  <!-- AUTH OVERLAY (Real Firebase Email Verification + Password + Reset Email) -->
   <div id="auth-screen" class="screen-overlay hidden">
     <div class="auth-shell">
-      <div class="auth-visual">
+      <div class="auth-visual" id="auth-visual-panel">
         <div class="brand-lockup light">
-          <span class="brand-mark">FC</span>
+          <span class="brand-mark" id="login-brand-mark">FC</span>
           <div>
-            <strong>FaithConnect</strong>
-            <small>One Platform · Four Sacred Traditions</small>
+            <strong id="login-brand-name">FaithConnect</strong>
+            <small id="login-brand-tagline">One Platform · Four Sacred Traditions</small>
           </div>
         </div>
-        <h1>Peaceful worship, trusted guides, and pure essentials — personalized to your faith.</h1>
-        <p class="auth-sub">Enter your name, phone number, and email to receive a one-tap verification link, set your password, and step right into your personalized space.</p>
-        <div class="auth-mosaic">
+        <div id="login-notice-banner" class="page-notice-banner hidden"></div>
+        <h1 id="login-headline">Peaceful worship, trusted guides, and pure essentials — personalized to your faith.</h1>
+        <p class="auth-sub" id="login-subtitle">Create your account with a real email verification link, choose your tradition, and explore nearby sacred spaces, verified guides, and quality-graded essentials.</p>
+        <div class="auth-mosaic" id="login-mosaic">
           <img src="/assets/temple.jpg" alt="Temple courtyard">
           <img src="/assets/mosque.jpg" alt="Mosque courtyard">
           <img src="/assets/gurudwara.jpg" alt="Gurudwara sarovar">
@@ -42,10 +43,10 @@
           <button class="auth-tab" data-auth-mode="forgot" id="tab-auth-forgot">Forgot Password</button>
         </div>
 
-        <!-- Step 1: No-OTP Email Verification Link -->
+        <!-- Real Email Verification Signup -->
         <form id="form-send-verify" class="auth-form">
-          <h2>Verify & Get Started</h2>
-          <p class="muted">No OTP needed. We send a one-tap verification link so you can verify and create your password.</p>
+          <h2>Create & Verify Account</h2>
+          <p class="muted">We send a real verification link to your email inbox via Firebase Auth.</p>
           <label>Full Name
             <input type="text" id="verify-name" placeholder="Your full name" required>
           </label>
@@ -55,7 +56,10 @@
           <label>Email Address
             <input type="email" id="verify-email" placeholder="you@example.com" required>
           </label>
-          <button type="submit" class="btn btn-primary btn-block">Send Verification Link</button>
+          <label>Create Password (min 6 chars)
+            <input type="password" id="verify-password" minlength="6" placeholder="Create your login password" required>
+          </label>
+          <button type="submit" class="btn btn-primary btn-block" id="btn-send-real-verify">Send Real Verification Email</button>
           <div id="verify-link-preview" class="info-banner hidden"></div>
         </form>
 
@@ -69,18 +73,18 @@
           <label>Password
             <input type="password" id="login-password" placeholder="Enter your password" required>
           </label>
-          <button type="submit" class="btn btn-primary btn-block">Sign In</button>
+          <button type="submit" class="btn btn-primary btn-block" id="btn-login-submit">Sign In</button>
           <button type="button" class="link-inline" id="btn-go-forgot">Forgot password? Reset via verified email</button>
         </form>
 
-        <!-- Forgot Password via Verified Email Link -->
+        <!-- Forgot Password via Real Verified Email -->
         <form id="form-forgot-password" class="auth-form hidden">
           <h2>Reset Password</h2>
-          <p class="muted">Enter your verified email address to receive a password reset link.</p>
+          <p class="muted">Enter your verified email address to receive a real password reset link in your inbox.</p>
           <label>Verified Email Address
             <input type="email" id="forgot-email" placeholder="you@example.com" required>
           </label>
-          <button type="submit" class="btn btn-primary btn-block">Send Reset Link</button>
+          <button type="submit" class="btn btn-primary btn-block">Send Reset Email</button>
           <div id="reset-link-preview" class="info-banner hidden"></div>
         </form>
       </div>
@@ -91,14 +95,14 @@
   <div id="religion-screen" class="screen-overlay hidden">
     <div class="religion-shell">
       <div class="brand-lockup center">
-        <span class="brand-mark">FC</span>
+        <span class="brand-mark" id="rel-brand-mark">FC</span>
         <div>
-          <strong>FaithConnect</strong>
+          <strong id="rel-brand-name">FaithConnect</strong>
           <small>Choose your tradition to personalize the experience</small>
         </div>
       </div>
-      <h1>Which tradition would you like to explore?</h1>
-      <p class="muted center-text">Your places, live prayer timings, verified guides, community feed, packages, and essentials store will adapt immediately.</p>
+      <h1 id="religion-headline">Which tradition would you like to explore?</h1>
+      <p class="muted center-text" id="religion-subtitle">Your places, live prayer timings, verified guides, community feed, packages, and essentials store will adapt immediately.</p>
       <div class="faith-grid">
         <button class="faith-card" data-select-faith="hindu" id="pick-hindu">
           <img src="/assets/temple.jpg" alt="Hindu temple">
@@ -111,7 +115,7 @@
         <button class="faith-card" data-select-faith="muslim" id="pick-muslim">
           <img src="/assets/mosque.jpg" alt="Mosque courtyard">
           <div class="faith-card-body">
-            <span class="faith-tag">Ibadat & Namaz Seva · इबादत सेवा</span>
+            <span class="faith-tag">Ibadat & Namaz Seva · عبادت سیوا</span>
             <h3>Muslim</h3>
             <p>Nearby mosques, live namaz schedule, Maulana/Imam booking & essentials.</p>
           </div>
@@ -143,8 +147,9 @@
       <div class="utility-actions">
         <span id="location-pill">Locating...</span>
         <button type="button" class="link-pill" id="btn-prayer-alerts" data-feature="feature_notifications">Alerts: Off</button>
-        <button type="button" class="link-pill" id="btn-lang-toggle" aria-label="Toggle language">हिं / EN</button>
+        <button type="button" class="link-pill" id="btn-lang-toggle" aria-label="Toggle language">EN · हिं · اردو</button>
         <button type="button" class="link-pill" id="btn-switch-faith">Switch Faith</button>
+        <button type="button" class="link-pill" id="btn-open-theme" title="Customize colors">Theme</button>
       </div>
     </div>
 
@@ -185,6 +190,7 @@
     <main class="page-container">
       <!-- CLOSE TEMPLES / PLACES -->
       <section id="tab-places" class="tab-section active">
+        <div id="home-announcement-banner" class="app-announcement hidden"></div>
         <div class="section-hero">
           <div class="hero-copy">
             <h1 id="places-heading">Close Temples & Live Aarti</h1>
@@ -193,11 +199,11 @@
           <div class="hero-meta">
             <div class="stat-mini">
               <strong id="places-count">0</strong>
-              <span>Verified Spaces</span>
+              <span id="stat-spaces-label">Verified Spaces</span>
             </div>
             <div class="stat-mini" data-feature="feature_coupons">
               <strong id="coupons-count">0</strong>
-              <span>Active Coupons</span>
+              <span id="stat-coupons-label">Active Coupons</span>
             </div>
           </div>
         </div>
@@ -207,6 +213,7 @@
 
       <!-- PANDIT JI / CLERGY DIRECTORY -->
       <section id="tab-clergy" class="tab-section">
+        <div id="clergy-page-banner" class="app-announcement hidden"></div>
         <div class="section-head">
           <div>
             <h1 id="clergy-heading">Verified Pandit Ji</h1>
@@ -214,7 +221,7 @@
           </div>
           <div class="search-with-mic">
             <input type="search" id="clergy-search" class="search-input" placeholder="Search name or specialty...">
-            <button type="button" class="mic-btn" data-voice-target="clergy-search" data-feature="feature_voice_search" title="Voice Search (Hindi/English)">Mic</button>
+            <button type="button" class="mic-btn" data-voice-target="clergy-search" data-feature="feature_voice_search" title="Voice Search (Hindi/English/Urdu)">Mic</button>
           </div>
         </div>
         <div class="cards-grid clergy-grid" id="clergy-grid"></div>
@@ -222,6 +229,7 @@
 
       <!-- FLIPKART-STYLE E-COMMERCE STORE -->
       <section id="tab-store" class="tab-section" data-feature="feature_store">
+        <div id="store-page-banner" class="app-announcement hidden"></div>
         <div class="section-head">
           <div>
             <h1 id="store-heading">Pooja Samagri Store</h1>
@@ -229,7 +237,7 @@
           </div>
           <div class="search-with-mic">
             <input type="search" id="store-search" class="search-input" placeholder="Search samagri, kits, brassware...">
-            <button type="button" class="mic-btn" data-voice-target="store-search" data-feature="feature_voice_search" title="Voice Search (Hindi/English)">Mic</button>
+            <button type="button" class="mic-btn" data-voice-target="store-search" data-feature="feature_voice_search" title="Voice Search (Hindi/English/Urdu)">Mic</button>
           </div>
         </div>
         <div class="filter-bar" id="store-categories"></div>
@@ -238,6 +246,7 @@
 
       <!-- CEREMONY PACKAGES -->
       <section id="tab-services" class="tab-section">
+        <div id="services-page-banner" class="app-announcement hidden"></div>
         <div class="section-head">
           <div>
             <h1 id="services-heading">Ceremony Packages</h1>
@@ -298,7 +307,7 @@
         <div class="cards-grid team-grid" id="public-team-grid"></div>
       </section>
 
-      <!-- MULTI-LEVEL ADMIN PANEL -->
+      <!-- MULTI-LEVEL ADMIN PANEL (Left Sidebar Menu + Pages Studio) -->
       <section id="tab-admin" class="tab-section">
         <div class="section-head">
           <div>
@@ -311,20 +320,45 @@
           </div>
         </div>
 
-        <div class="admin-tabs" role="tablist">
-          <button class="admin-tab active" data-admin-tab="overview">Overview</button>
-          <button class="admin-tab" data-admin-tab="customers">Customers (Live)</button>
-          <button class="admin-tab" data-admin-tab="features">Features ON/OFF</button>
-          <button class="admin-tab" data-admin-tab="payments">Payments & QR</button>
-          <button class="admin-tab" data-admin-tab="admins">Admin Team</button>
-          <button class="admin-tab" data-admin-tab="products">Products</button>
-          <button class="admin-tab" data-admin-tab="clergy">Pandit Ji</button>
-          <button class="admin-tab" data-admin-tab="places">Places</button>
-          <button class="admin-tab" data-admin-tab="orders">Bookings & Orders</button>
-          <button class="admin-tab" data-admin-tab="audit">Audit Log</button>
-        </div>
+        <div class="admin-shell">
+          <aside class="admin-sidebar" aria-label="Admin menu">
+            <div class="admin-nav-group">
+              <div class="admin-nav-label">Dashboard</div>
+              <button class="admin-tab active" data-admin-tab="overview">Overview</button>
+              <button class="admin-tab" data-admin-tab="customers">Customers (Live)</button>
+            </div>
 
-        <div id="admin-content" class="admin-content"></div>
+            <div class="admin-nav-group">
+              <div class="admin-nav-label">Pages Studio</div>
+              <button class="admin-tab" data-admin-tab="page_login">Login Page</button>
+              <button class="admin-tab" data-admin-tab="page_religion">Religion Picker</button>
+              <button class="admin-tab" data-admin-tab="page_home">Home & Places</button>
+              <button class="admin-tab" data-admin-tab="page_store">Store Header</button>
+              <button class="admin-tab" data-admin-tab="page_clergy">Pandit Ji Header</button>
+              <button class="admin-tab" data-admin-tab="page_services">Packages Header</button>
+            </div>
+
+            <div class="admin-nav-group">
+              <div class="admin-nav-label">Operations</div>
+              <button class="admin-tab" data-admin-tab="products">Products</button>
+              <button class="admin-tab" data-admin-tab="vendors">Vendors</button>
+              <button class="admin-tab" data-admin-tab="coupons">Coupons & Odds</button>
+              <button class="admin-tab" data-admin-tab="clergy">Pandit Ji</button>
+              <button class="admin-tab" data-admin-tab="places">Places</button>
+              <button class="admin-tab" data-admin-tab="orders">Bookings & Orders</button>
+            </div>
+
+            <div class="admin-nav-group">
+              <div class="admin-nav-label">System & Security</div>
+              <button class="admin-tab" data-admin-tab="features">Features ON/OFF</button>
+              <button class="admin-tab" data-admin-tab="payments">Payments & QR</button>
+              <button class="admin-tab" data-admin-tab="admins">Admin Team</button>
+              <button class="admin-tab" data-admin-tab="audit">Audit Log</button>
+            </div>
+          </aside>
+
+          <div id="admin-content" class="admin-content"></div>
+        </div>
       </section>
     </main>
   </div>

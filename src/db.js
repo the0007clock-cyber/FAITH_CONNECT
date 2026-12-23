@@ -11,6 +11,67 @@ const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
 
+const DEFAULT_PAGE_CONFIGS = {
+  login: {
+    brand_mark: 'FC',
+    brand_name: 'FaithConnect',
+    brand_tagline: 'One Platform · Four Sacred Traditions',
+    headline: 'Peaceful worship, trusted guides, and pure essentials — personalized to your faith.',
+    subtitle: 'Create your account with a real email verification link, choose your tradition, and explore nearby sacred spaces, verified guides, and quality-graded essentials.',
+    font_family: 'Fraunces',
+    notice_enabled: false,
+    notice_text: 'Welcome to FaithConnect! Real email verification is active.',
+    tab_new_label: 'New Account',
+    tab_login_label: 'Password Login',
+    tab_forgot_label: 'Forgot Password',
+    cta_verify_label: 'Send Real Verification Email',
+    cta_login_label: 'Sign In',
+    photos: [
+      { url: '/assets/temple.jpg', alt: 'Temple courtyard' },
+      { url: '/assets/mosque.jpg', alt: 'Mosque courtyard' },
+      { url: '/assets/gurudwara.jpg', alt: 'Gurudwara sarovar' },
+      { url: '/assets/church.jpg', alt: 'Church courtyard' },
+    ],
+  },
+  religion: {
+    headline: 'Which tradition would you like to explore?',
+    subtitle: 'Your places, live prayer timings, verified guides, community feed, packages, and essentials store will adapt immediately.',
+    cards: {
+      hindu: { tag: 'Pooja Seva · पूजा सेवा', title: 'Hindu', desc: 'Close temples, live aarti countdown, verified Pandit Ji, puja kits & samagri.', image: '/assets/temple.jpg' },
+      muslim: { tag: 'Ibadat & Namaz Seva · عبادت سیوا', title: 'Muslim', desc: 'Nearby mosques, live namaz schedule, Maulana/Imam booking & essentials.', image: '/assets/mosque.jpg' },
+      sikh: { tag: 'Paath & Seva · पाठ सेवा', title: 'Sikh', desc: 'Nearby gurudwaras, live kirtan timings, Granthi Ji booking & Rumala kits.', image: '/assets/gurudwara.jpg' },
+      christian: { tag: 'Prayer & Church Seva · प्रार्थना सेवा', title: 'Christian', desc: 'Nearby churches, mass & vespers schedule, Pastor/Priest booking & candles.', image: '/assets/church.jpg' },
+    },
+  },
+  home: {
+    announcement_enabled: false,
+    announcement_text: 'Festival Special: Use code WELCOME10 for 10% off orders above ₹200.',
+    announcement_tone: 'emerald',
+    places_heading_override: '',
+    places_subtitle_override: '',
+    stat_spaces_label: 'Verified Spaces',
+    stat_coupons_label: 'Active Coupons',
+  },
+  clergy: {
+    heading_override: '',
+    subtitle_override: '',
+    banner_enabled: false,
+    banner_text: 'All clergy profiles are reviewed by our platform leadership.',
+  },
+  store: {
+    heading_override: '',
+    subtitle_override: '',
+    banner_enabled: true,
+    banner_text: 'Pure quality-graded essentials — apply promo code WELCOME10 at checkout.',
+  },
+  services: {
+    heading_override: '',
+    subtitle_override: '',
+    banner_enabled: false,
+    banner_text: 'Custom ceremony packages include full required item checklists.',
+  },
+};
+
 function initSchema() {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
@@ -214,12 +275,65 @@ function initSchema() {
       likes INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS coupon_rules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      religion TEXT NOT NULL DEFAULT 'all',
+      label TEXT NOT NULL,
+      pct INTEGER NOT NULL DEFAULT 5,
+      weight REAL NOT NULL DEFAULT 20,
+      rarity_tier TEXT NOT NULL DEFAULT 'Common',
+      validity_days INTEGER NOT NULL DEFAULT 15,
+      prefix TEXT NOT NULL DEFAULT 'FC',
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS promo_codes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL UNIQUE,
+      religion TEXT NOT NULL DEFAULT 'all',
+      pct INTEGER NOT NULL,
+      min_order INTEGER NOT NULL DEFAULT 0,
+      max_uses INTEGER NOT NULL DEFAULT 100,
+      used_count INTEGER NOT NULL DEFAULT 0,
+      expires_at TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS vendors (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      business_name TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'Samagri Supplier',
+      religion TEXT NOT NULL DEFAULT 'all',
+      phone TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '',
+      address TEXT NOT NULL DEFAULT '',
+      photo TEXT NOT NULL DEFAULT '',
+      rating REAL NOT NULL DEFAULT 4.8,
+      verified INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL DEFAULT 'online',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS page_configs (
+      page_key TEXT PRIMARY KEY,
+      config_json TEXT NOT NULL DEFAULT '{}',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   // Safe migrations for existing databases
   const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
   if (!cols.includes('email_verified')) {
     db.exec('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1;');
+  }
+  if (!cols.includes('firebase_uid')) {
+    db.exec("ALTER TABLE users ADD COLUMN firebase_uid TEXT DEFAULT '';");
   }
   const vtCols = db.prepare('PRAGMA table_info(verification_tokens)').all().map((c) => c.name);
   if (!vtCols.includes('purpose')) {
@@ -228,6 +342,17 @@ function initSchema() {
   const placeCols = db.prepare('PRAGMA table_info(places)').all().map((c) => c.name);
   if (!placeCols.includes('desc_font')) {
     db.exec("ALTER TABLE places ADD COLUMN desc_font TEXT NOT NULL DEFAULT 'Plus Jakarta Sans';");
+  }
+  const cpCols = db.prepare('PRAGMA table_info(coupons)').all().map((c) => c.name);
+  if (!cpCols.includes('rarity_tier')) {
+    db.exec("ALTER TABLE coupons ADD COLUMN rarity_tier TEXT NOT NULL DEFAULT 'Common';");
+  }
+  if (!cpCols.includes('label')) {
+    db.exec("ALTER TABLE coupons ADD COLUMN label TEXT NOT NULL DEFAULT '';");
+  }
+  const essCols = db.prepare('PRAGMA table_info(essentials)').all().map((c) => c.name);
+  if (!essCols.includes('vendor_id')) {
+    db.exec('ALTER TABLE essentials ADD COLUMN vendor_id INTEGER;');
   }
 
   // Idempotent feature flag defaults (all ON by default, toggleable anytime by Master Admin!)
@@ -253,6 +378,48 @@ function initSchema() {
     insPost.run('muslim', 'Jama Masjid Hauz Khas', 'sub_admin', 'Updated Maghrib & Isha Timings', 'Winter jamaat schedule is live inside the Places tab. Warm wudu water is available from dawn through Isha.', 'Announcement', 15);
     insPost.run('sikh', 'Gurudwara Sahib Committee', 'sub_admin', 'Weekend Akhand Paath & Langar Seva', 'Volunteers interested in morning langar preparation this Saturday can coordinate at the front desk after Rehras Sahib.', 'Seva', 21);
     insPost.run('christian', 'St. Thomas Grace Church', 'sub_admin', 'Candlelight Evening Vespers', 'Join our calm 40-minute acoustic hymn and prayer gathering every Wednesday at 6:00 PM in the stone courtyard.', 'Gathering', 14);
+  }
+
+  // Seed customizable check-in coupon reward pool if empty
+  const ruleCnt = db.prepare('SELECT COUNT(*) AS c FROM coupon_rules').get().c;
+  if (ruleCnt === 0) {
+    const insRule = db.prepare(`
+      INSERT INTO coupon_rules (religion, label, pct, weight, rarity_tier, validity_days, prefix, active)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+    `);
+    insRule.run('all', 'Blessing 2% Off', 2, 50, 'Common', 15, 'FC');
+    insRule.run('all', 'Harmony 3% Off', 3, 28, 'Uncommon', 15, 'FC');
+    insRule.run('all', 'Festival 5% Off', 5, 14, 'Rare', 20, 'FCR');
+    insRule.run('all', 'Grand Seva 10% Off', 10, 3, 'Legendary', 30, 'FCVIP');
+    insRule.run('all', 'Better luck next time', 0, 5, 'None', 0, 'FC');
+  }
+
+  // Seed starter manual promo code if empty
+  const promoCnt = db.prepare('SELECT COUNT(*) AS c FROM promo_codes').get().c;
+  if (promoCnt === 0) {
+    const nextYear = new Date(Date.now() + 365 * 864e5).toISOString().slice(0, 10);
+    db.prepare(`
+      INSERT OR IGNORE INTO promo_codes (code, religion, pct, min_order, max_uses, expires_at, active, notes)
+      VALUES (?, 'all', 10, 200, 500, ?, 1, 'Starter welcome promo code (editable in Admin → Coupons & Odds)')
+    `).run('WELCOME10', nextYear);
+  }
+
+  // Seed starter vendors if empty
+  const vendorCnt = db.prepare('SELECT COUNT(*) AS c FROM vendors').get().c;
+  if (vendorCnt === 0) {
+    const insVendor = db.prepare(`
+      INSERT INTO vendors (name, business_name, category, religion, phone, email, address, photo, rating, verified, status, notes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    insVendor.run('Rajesh Gupta', 'Kashi Pure Samagri House', 'Puja Kits & Samagri', 'hindu', '9810011223', 'kashi.samagri@example.com', 'Chandni Chowk, New Delhi', '/assets/essentials.jpg', 4.8, 1, 'online', 'Primary supplier for 15-item Satyanarayan kits & pure havan blends.');
+    insVendor.run('Aamir Siddiqui', 'Noor Heritage Essentials', 'Prayer Mats & Attar', 'muslim', '9810044556', 'noor.essentials@example.com', 'Nizamuddin West, New Delhi', '/assets/mosque.jpg', 4.9, 1, 'online', 'Velvet janamaz, olivewood tasbih, and alcohol-free attars.');
+    insVendor.run('Manjit Kaur', 'Khalsa Darbar Textiles', 'Rumala & Seva Kits', 'sikh', '9810077889', 'khalsa.darbar@example.com', 'Rajouri Garden, New Delhi', '/assets/gurudwara.jpg', 4.8, 1, 'online', 'Cotton-silk Rumala Sahib sets and sealed Karah Prasad packs.');
+  }
+
+  // Seed editable page configs for Admin Page Studio
+  const insPage = db.prepare(`INSERT OR IGNORE INTO page_configs (page_key, config_json) VALUES (?, ?)`);
+  for (const [k, v] of Object.entries(DEFAULT_PAGE_CONFIGS)) {
+    insPage.run(k, JSON.stringify(v));
   }
 }
 
@@ -765,4 +932,5 @@ module.exports = {
   safeParseJSON,
   formatEssential,
   getClergyWithRatings,
+  DEFAULT_PAGE_CONFIGS,
 };

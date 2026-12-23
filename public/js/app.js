@@ -6,17 +6,31 @@
     { key: 'essentials', label: 'Store Products' },
     { key: 'bookings', label: 'Bookings' },
     { key: 'orders', label: 'Orders' },
-    { key: 'coupons', label: 'Coupons' },
+    { key: 'coupons', label: 'Coupons & Odds' },
+    { key: 'vendors', label: 'Vendors Network' },
     { key: 'community', label: 'Community Feed' },
     { key: 'customers', label: 'Customers & Leads' },
+    { key: 'pages', label: 'Pages Studio (Login/Home)' },
   ];
+
+  const THEME_PRESETS = [
+    { id: 'emerald', name: 'Emerald & White', bg: '#f6f9f7', surface: '#ffffff', ink: '#0f201e', accent: '#0f6f57', highlight: '#e88b17' },
+    { id: 'pure', name: 'Pure White Minimal', bg: '#ffffff', surface: '#ffffff', ink: '#111827', accent: '#111827', highlight: '#0f6f57' },
+    { id: 'saffron', name: 'Saffron & Pine', bg: '#fbf8f3', surface: '#ffffff', ink: '#1c1917', accent: '#c2591a', highlight: '#0f6f57' },
+    { id: 'navy', name: 'Royal Navy & Gold', bg: '#f4f7fb', surface: '#ffffff', ink: '#10243d', accent: '#183d6b', highlight: '#d98218' },
+    { id: 'rose', name: 'Rosewood & Cream', bg: '#faf6f6', surface: '#ffffff', ink: '#2b191c', accent: '#8c2d3b', highlight: '#c98a1c' },
+    { id: 'dark', name: 'Midnight Dark', bg: '#0f1716', surface: '#182422', ink: '#eef4f2', accent: '#22a37f', highlight: '#f59e0b' },
+  ];
+
+  const PAGE_FONTS = ['Fraunces', 'Plus Jakarta Sans', 'Poppins', 'Playfair Display', 'Cinzel', 'Lora', 'Noto Sans Devanagari', 'Noto Sans Arabic'];
 
   const state = {
     user: null,
     faith: 'hindu',
-    lang: 'en',
+    lang: localStorage.getItem('fc_lang') || 'en',
     activeTab: 'places',
     activeAdminTab: 'overview',
+    pageConfigs: {},
     features: {
       feature_community: true,
       feature_notifications: true,
@@ -28,6 +42,7 @@
     paymentMethods: [],
     data: { places: [], clergy: [], services: [], essentials: [], community: [], team: [] },
     myCoupons: [],
+    myPromoCodes: [],
     myBookings: [],
     myOrders: [],
     cart: JSON.parse(localStorage.getItem('fc_cart') || '[]'),
@@ -39,6 +54,7 @@
     communitySearch: '',
     customerFilter: 'all',
     customerSearch: '',
+    vendorFilter: 'all',
     lastFlashCustomerId: null,
     alertsEnabled: localStorage.getItem('fc_alerts') === 'true',
     notifiedEvents: new Set(),
@@ -55,6 +71,10 @@
       admins: [],
       payments: [],
       products: [],
+      vendors: [],
+      couponRules: [],
+      promoCodes: [],
+      issuedCoupons: [],
       clergy: [],
       places: [],
       bookings: [],
@@ -169,6 +189,101 @@
     }
   }
 
+  function applyPageConfigs(pages) {
+    if (pages && typeof pages === 'object') {
+      state.pageConfigs = { ...state.pageConfigs, ...pages };
+    }
+    const p = state.pageConfigs || {};
+    const login = p.login || {};
+    if (login.brand_mark && $('#login-brand-mark')) $('#login-brand-mark').textContent = login.brand_mark;
+    if (login.brand_name && $('#login-brand-name')) $('#login-brand-name').textContent = login.brand_name;
+    if (login.brand_tagline && $('#login-brand-tagline')) $('#login-brand-tagline').textContent = login.brand_tagline;
+    if (login.headline && $('#login-headline')) {
+      $('#login-headline').textContent = login.headline;
+      if (login.font_family) $('#login-headline').style.fontFamily = `"${login.font_family}", serif`;
+    }
+    if (login.subtitle && $('#login-subtitle')) $('#login-subtitle').textContent = login.subtitle;
+    if (login.tab_new_label && $('#tab-auth-verify')) $('#tab-auth-verify').textContent = login.tab_new_label;
+    if (login.tab_login_label && $('#tab-auth-password')) $('#tab-auth-password').textContent = login.tab_login_label;
+    if (login.tab_forgot_label && $('#tab-auth-forgot')) $('#tab-auth-forgot').textContent = login.tab_forgot_label;
+    if (login.cta_verify_label && $('#btn-send-real-verify')) $('#btn-send-real-verify').textContent = login.cta_verify_label;
+    if (login.cta_login_label && $('#btn-login-submit')) $('#btn-login-submit').textContent = login.cta_login_label;
+    const ln = $('#login-notice-banner');
+    if (ln) {
+      if (login.notice_enabled && login.notice_text) {
+        ln.textContent = login.notice_text;
+        ln.classList.remove('hidden');
+      } else {
+        ln.classList.add('hidden');
+      }
+    }
+    if (Array.isArray(login.photos) && $('#login-mosaic')) {
+      const imgs = $$('#login-mosaic img');
+      login.photos.slice(0, 4).forEach((ph, i) => {
+        if (imgs[i] && ph && ph.url) {
+          imgs[i].src = ph.url;
+          if (ph.alt) imgs[i].alt = ph.alt;
+        }
+      });
+    }
+
+    // Religion Picker Screen
+    const rel = p.religion || {};
+    if (login.brand_mark && $('#rel-brand-mark')) $('#rel-brand-mark').textContent = login.brand_mark;
+    if (login.brand_name && $('#rel-brand-name')) $('#rel-brand-name').textContent = login.brand_name;
+    if (rel.headline && $('#religion-headline')) $('#religion-headline').textContent = rel.headline;
+    if (rel.subtitle && $('#religion-subtitle')) $('#religion-subtitle').textContent = rel.subtitle;
+    if (rel.cards) {
+      ['hindu', 'muslim', 'sikh', 'christian'].forEach((f) => {
+        const card = $(`#pick-${f}`);
+        const cfg = rel.cards[f];
+        if (!card || !cfg) return;
+        const img = card.querySelector('img');
+        const tag = card.querySelector('.faith-tag');
+        const h3 = card.querySelector('h3');
+        const desc = card.querySelector('p');
+        if (img && cfg.image) img.src = cfg.image;
+        if (tag && cfg.tag) tag.textContent = cfg.tag;
+        if (h3 && cfg.title) h3.textContent = cfg.title;
+        if (desc && cfg.desc) desc.textContent = cfg.desc;
+      });
+    }
+
+    // Home / Places overrides & announcement banner
+    const home = p.home || {};
+    const hBan = $('#home-announcement-banner');
+    if (hBan) {
+      if (home.announcement_enabled && home.announcement_text) {
+        hBan.textContent = home.announcement_text;
+        hBan.className = `app-announcement tone-${home.announcement_tone || 'emerald'}`;
+      } else {
+        hBan.className = 'app-announcement hidden';
+      }
+    }
+    if (home.places_heading_override && $('#places-heading')) $('#places-heading').textContent = home.places_heading_override;
+    if (home.places_subtitle_override && $('#places-subtitle')) $('#places-subtitle').textContent = home.places_subtitle_override;
+    if (home.stat_spaces_label && $('#stat-spaces-label')) $('#stat-spaces-label').textContent = home.stat_spaces_label;
+    if (home.stat_coupons_label && $('#stat-coupons-label')) $('#stat-coupons-label').textContent = home.stat_coupons_label;
+
+    // Sub-pages banners & optional headings
+    [['clergy', '#clergy-page-banner', '#clergy-heading', '#clergy-subtitle'],
+     ['store', '#store-page-banner', '#store-heading', '#store-subtitle'],
+     ['services', '#services-page-banner', '#services-heading', '#services-subtitle']].forEach(([key, banSel, hSel, subSel]) => {
+      const cfg = p[key] || {};
+      const ban = $(banSel);
+      if (ban) {
+        if (cfg.banner_enabled && cfg.banner_text) {
+          ban.textContent = cfg.banner_text;
+          ban.className = 'app-announcement tone-emerald';
+        } else {
+          ban.className = 'app-announcement hidden';
+        }
+      }
+      if (cfg.heading_override && $(hSel)) $(hSel).textContent = cfg.heading_override;
+      if (cfg.subtitle_override && $(subSel)) $(subSel).textContent = cfg.subtitle_override;
+    });
+  }
+
   function connectPublicStream() {
     if (state.publicES) state.publicES.close();
     const es = new EventSource('/api/stream');
@@ -181,6 +296,16 @@
           applyFeatureFlags(data.flags);
           state.featureItems = data.items || state.featureItems;
           if (state.activeTab === 'admin' && state.activeAdminTab === 'features') renderAdminTab();
+        }
+      } catch {}
+    });
+
+    es.addEventListener('pages_updated', (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (data.pages) {
+          applyPageConfigs(data.pages);
+          if (state.activeTab === 'admin' && state.activeAdminTab.startsWith('page_')) renderAdminTab();
         }
       } catch {}
     });
@@ -260,9 +385,12 @@
   // BOOT & VERIFICATION / RESET LINK HANDLING
   // ============================================================
   async function boot() {
+    applySavedTheme();
     bindStaticEvents();
     updateAlertsButton();
     saveCart();
+
+    api('/api/page-config').then((res) => applyPageConfigs(res.pages)).catch(() => {});
 
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
@@ -418,8 +546,89 @@
     startCountdownLoop();
   }
 
+  function applyCustomThemeObj(theme) {
+    const root = document.documentElement;
+    if (!theme) {
+      ['--bg', '--surface', '--surface-soft', '--ink', '--accent', '--accent-deep', '--accent-soft', '--secondary-highlight'].forEach((k) => root.style.removeProperty(k));
+      localStorage.removeItem('fc_theme');
+      return;
+    }
+    root.style.setProperty('--bg', theme.bg || '#f6f9f7');
+    root.style.setProperty('--surface', theme.surface || '#ffffff');
+    root.style.setProperty('--ink', theme.ink || '#0f201e');
+    root.style.setProperty('--accent', theme.accent || '#0f6f57');
+    root.style.setProperty('--accent-deep', theme.accent || '#094e3d');
+    root.style.setProperty('--secondary-highlight', theme.highlight || '#e88b17');
+    if (theme.bg && theme.bg.toLowerCase() === '#0f1716') {
+      root.style.setProperty('--surface-soft', '#20302d');
+      root.style.setProperty('--line', '#2c3e3a');
+      root.style.setProperty('--ink-muted', '#a6bab6');
+      root.style.setProperty('--accent-soft', '#1b3c34');
+    } else {
+      root.style.removeProperty('--surface-soft');
+      root.style.removeProperty('--line');
+      root.style.removeProperty('--ink-muted');
+      root.style.removeProperty('--accent-soft');
+    }
+    localStorage.setItem('fc_theme', JSON.stringify(theme));
+  }
+
+  function applySavedTheme() {
+    try {
+      const saved = JSON.parse(localStorage.getItem('fc_theme') || 'null');
+      if (saved) applyCustomThemeObj(saved);
+    } catch {}
+  }
+
+  function openThemeStudio() {
+    const cur = JSON.parse(localStorage.getItem('fc_theme') || 'null') || THEME_PRESETS[0];
+    showModal(`
+      <h2>Theme & Color Studio</h2>
+      <p class="muted" style="margin-bottom:10px">Pick a ready 2–3 color combination or customize your own colors. Saved automatically on your device.</p>
+      <div class="theme-presets">
+        ${THEME_PRESETS.map((p) => `
+          <button type="button" class="theme-swatch-card" data-preset="${p.id}">
+            <div class="theme-dots">
+              <span style="background:${p.bg}"></span>
+              <span style="background:${p.accent}"></span>
+              <span style="background:${p.highlight}"></span>
+            </div>
+            <strong style="font-size:0.84rem">${esc(p.name)}</strong>
+          </button>
+        `).join('')}
+      </div>
+      <h3 style="font-size:1rem;margin:8px 0">Custom 3-Color Combination</h3>
+      <div class="color-picker-row">
+        <label>Background <input type="color" id="th-bg" value="${esc(cur.bg || '#f6f9f7')}"></label>
+        <label>Primary Color <input type="color" id="th-accent" value="${esc(cur.accent || '#0f6f57')}"></label>
+        <label>Highlight <input type="color" id="th-highlight" value="${esc(cur.highlight || '#e88b17')}"></label>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:16px">
+        <button type="button" class="btn btn-primary" style="flex:1" id="btn-apply-custom-theme">Apply Custom Colors</button>
+        <button type="button" class="btn btn-outline" id="btn-reset-theme">Reset Default</button>
+      </div>
+    `);
+    $$('[data-preset]').forEach((btn) => (btn.onclick = () => {
+      const p = THEME_PRESETS.find((x) => x.id === btn.dataset.preset);
+      if (p) { applyCustomThemeObj(p); closeModal(); toast(`Theme applied: ${p.name}`, 'success'); }
+    }));
+    $('#btn-apply-custom-theme').onclick = () => {
+      applyCustomThemeObj({
+        id: 'custom', name: 'Custom',
+        bg: $('#th-bg').value, surface: '#ffffff', ink: '#0f201e',
+        accent: $('#th-accent').value, highlight: $('#th-highlight').value,
+      });
+      closeModal(); toast('Custom colors saved!', 'success');
+    };
+    $('#btn-reset-theme').onclick = () => { applyCustomThemeObj(null); closeModal(); toast('Default theme restored.'); };
+  }
+
   function applyFaithTheme() {
     document.body.dataset.faith = state.faith;
+    document.documentElement.dir = state.lang === 'ur' ? 'rtl' : 'ltr';
+    document.documentElement.lang = state.lang;
+    const langBtn = $('#btn-lang-toggle');
+    if (langBtn) langBtn.textContent = state.lang === 'en' ? 'EN · हिं · اردو' : state.lang === 'hi' ? 'हिं · اردو · EN' : 'اردو · EN · हिं';
     const t = getFaithText();
     $('#brand-subtitle').textContent = t.subtitle;
     $('#utility-faith-label').textContent = `FaithConnect · ${t.subtitle}`;
@@ -435,19 +644,22 @@
     $('#store-subtitle').textContent = t.storeSub;
     $('#services-heading').textContent = t.servicesHeading;
     $('#services-subtitle').textContent = t.servicesSub;
+    applySavedTheme();
+    applyPageConfigs();
   }
 
   async function loadAllData() {
     const [faithData, payRes, coupons, bookings, orders] = await Promise.all([
       api(`/api/faith-data?religion=${encodeURIComponent(state.faith)}`),
       api('/api/payments/public').catch(() => ({ methods: [] })),
-      api('/api/coupons/mine').catch(() => ({ coupons: [] })),
+      api('/api/coupons/mine').catch(() => ({ coupons: [], promo_codes: [] })),
       api('/api/bookings/mine').catch(() => ({ bookings: [] })),
       api('/api/orders/mine').catch(() => ({ orders: [] })),
     ]);
     state.data = faithData;
     state.paymentMethods = payRes.methods || [];
     state.myCoupons = coupons.coupons || [];
+    state.myPromoCodes = coupons.promo_codes || [];
     state.myBookings = bookings.bookings || [];
     state.myOrders = orders.orders || [];
     state.storeCategory = 'All';
@@ -462,7 +674,7 @@
     renderPublicTeam();
     renderPaymentDropdown();
     $('#places-count').textContent = String(state.data.places.length);
-    $('#coupons-count').textContent = String(state.myCoupons.filter((c) => !c.used).length);
+    $('#coupons-count').textContent = String(state.myCoupons.filter((c) => !c.used).length + state.myPromoCodes.length);
   }
 
   function switchTab(tab) {
@@ -511,7 +723,7 @@
       return toast('Voice search is not supported in this browser. Try Chrome or Edge.', 'error');
     }
     const rec = new SR();
-    rec.lang = state.lang === 'hi' ? 'hi-IN' : 'en-IN';
+    rec.lang = state.lang === 'hi' ? 'hi-IN' : state.lang === 'ur' ? 'ur-IN' : 'en-IN';
     rec.interimResults = false;
     rec.maxAlternatives = 1;
     btn.classList.add('listening');
@@ -894,7 +1106,9 @@
       }));
     }
     const activeCoupons = state.myCoupons.filter((c) => !c.used);
-    $('#cart-quick-coupons').innerHTML = activeCoupons.slice(0, 4).map((c) => `<button type="button" class="chip-btn" data-use-coupon="${esc(c.code)}">${esc(c.code)} (${c.pct}% off)</button>`).join('');
+    const activePromos = (state.myPromoCodes || []).map((p) => ({ code: p.code, pct: p.pct, promo: true }));
+    const chips = [...activeCoupons.slice(0, 3), ...activePromos.slice(0, 2)];
+    $('#cart-quick-coupons').innerHTML = chips.map((c) => `<button type="button" class="chip-btn" data-use-coupon="${esc(c.code)}">${esc(c.code)} (${c.pct}% off${c.promo ? ' · Promo' : ''})</button>`).join('');
     $$('[data-use-coupon]').forEach((b) => (b.onclick = () => { $('#cart-coupon-input').value = b.dataset.useCoupon; applyCartCoupon(); }));
     const subtotal = state.cart.reduce((s, i) => s + i.price * i.qty, 0);
     const discount = state.appliedCoupon ? Math.round((subtotal * state.appliedCoupon.pct) / 100) : 0;
@@ -909,9 +1123,19 @@
   function applyCartCoupon() {
     const code = $('#cart-coupon-input').value.trim().toUpperCase();
     if (!code) { state.appliedCoupon = null; return renderCart(); }
-    const found = state.myCoupons.find((c) => c.code.toUpperCase() === code && !c.used);
-    if (!found) { state.appliedCoupon = null; toast('Coupon invalid or already used.', 'error'); }
-    else { state.appliedCoupon = found; toast(`Coupon ${found.code} applied!`, 'success'); }
+    const foundPersonal = state.myCoupons.find((c) => c.code.toUpperCase() === code && !c.used);
+    const foundPromo = (state.myPromoCodes || []).find((p) => p.code.toUpperCase() === code);
+    const found = foundPersonal || foundPromo;
+    if (!found) {
+      state.appliedCoupon = null;
+      toast('Coupon or promo code invalid or already used.', 'error');
+    } else if (found.min_order && state.cart.reduce((s, i) => s + i.price * i.qty, 0) < Number(found.min_order)) {
+      state.appliedCoupon = null;
+      toast(`Minimum order ₹${found.min_order} required for ${found.code}.`, 'error');
+    } else {
+      state.appliedCoupon = found;
+      toast(`${found.code} applied (${found.pct}% off)!`, 'success');
+    }
     renderCart();
   }
 
@@ -1098,15 +1322,21 @@
       api('/api/admin/features'),
       api('/api/admins'),
       api('/api/admin/essentials'),
+      api('/api/admin/vendors'),
+      api('/api/admin/coupon-rules'),
+      api('/api/admin/promo-codes'),
+      api('/api/admin/coupons'),
       api('/api/admin/clergy'),
       api('/api/admin/places'),
       api('/api/admin/bookings'),
       api('/api/admin/orders'),
       api('/api/audit-logs'),
+      api('/api/page-config').catch(() => ({ pages: state.pageConfigs })),
       isMaster ? api('/api/admin/payments') : Promise.resolve({ methods: [] }),
     ];
-    const [ov, cust, feat, admins, products, clergy, places, bookings, orders, logs, pay] = await Promise.all(calls);
+    const [ov, cust, feat, admins, products, vendors, couponRules, promoCodes, issuedCoupons, clergy, places, bookings, orders, logs, pageRes, pay] = await Promise.all(calls);
     state.featureItems = feat.items || [];
+    if (pageRes && pageRes.pages) state.pageConfigs = pageRes.pages;
     state.adminCache = {
       overview: ov.stats,
       religion_counts: cust.religion_counts || {},
@@ -1114,6 +1344,10 @@
       admins: admins.admins || [],
       payments: pay.methods || [],
       products: products.essentials || [],
+      vendors: vendors.vendors || [],
+      couponRules: couponRules.rules || [],
+      promoCodes: promoCodes.promo_codes || [],
+      issuedCoupons: issuedCoupons.coupons || [],
       clergy: clergy.clergy || [],
       places: places.places || [],
       bookings: bookings.bookings || [],
@@ -1129,6 +1363,10 @@
     const isMaster = state.user.role === 'master_admin';
     const perms = state.user.permissions || [];
     const can = (p) => isMaster || perms.includes('all') || perms.includes(p);
+
+    if (state.activeAdminTab.startsWith('page_')) {
+      return renderPageStudio(state.activeAdminTab.replace('page_', ''), root, isMaster || perms.includes('pages'));
+    }
 
     if (state.activeAdminTab === 'overview') {
       const s = state.adminCache.overview || {};
@@ -1387,6 +1625,170 @@
           if (!confirm('Delete product?')) return;
           await api(`/api/admin/essentials/${b.dataset.delProd}`, { method: 'DELETE' });
           await loadAdminPanel(); await loadAllData();
+        }));
+      }
+      return;
+    }
+
+    if (state.activeAdminTab === 'vendors') {
+      const canVendor = can('vendors') || can('essentials');
+      const allV = state.adminCache.vendors || [];
+      const list = state.vendorFilter === 'all' ? allV : allV.filter((v) => v.religion === state.vendorFilter || v.religion === 'all');
+      const onlineCnt = allV.filter((v) => v.status === 'online').length;
+      const verifiedCnt = allV.filter((v) => v.verified).length;
+      const pendingCnt = allV.filter((v) => v.status === 'pending').length;
+      root.innerHTML = `
+        <div class="stats-row">
+          <div class="stat-tile"><strong>${allV.length}</strong><span>Total Vendors</span></div>
+          <div class="stat-tile"><strong style="color:var(--success)">${onlineCnt}</strong><span>Online Now</span></div>
+          <div class="stat-tile"><strong>${verifiedCnt}</strong><span>Verified Partners</span></div>
+          <div class="stat-tile"><strong style="color:var(--gold)">${pendingCnt}</strong><span>Pending Approval</span></div>
+        </div>
+        <div class="admin-toolbar">
+          <div>
+            <h2>Registered Vendors Network (${list.length})</h2>
+            <p class="muted">Manage samagri suppliers, brassware makers, florists, and faith-specific partners. Tap Online/Offline to toggle live availability.</p>
+          </div>
+          ${canVendor ? '<button class="btn btn-primary" id="btn-add-vendor">+ Add Vendor</button>' : '<span class="tag red">View Only</span>'}
+        </div>
+        <div class="filter-bar">
+          ${['all', 'hindu', 'muslim', 'sikh', 'christian'].map((f) => `<button class="filter-chip ${state.vendorFilter === f ? 'active' : ''}" data-vfilt="${f}">${f}</button>`).join('')}
+        </div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Vendor / Business</th><th>Category</th><th>Faith</th><th>Rating</th><th>Contact</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>${list.map((v) => `
+            <tr>
+              <td>
+                <div style="display:flex;align-items:center;gap:10px">
+                  <img src="${esc(v.photo || '/assets/essentials.jpg')}" style="width:42px;height:42px;border-radius:10px;object-fit:cover;border:1px solid var(--line)">
+                  <div><strong>${esc(v.business_name)}</strong> ${v.verified ? '<span class="tag green">Verified</span>' : ''}<div class="muted" style="font-size:0.78rem">${esc(v.name)}</div></div>
+                </div>
+              </td>
+              <td><span class="tag">${esc(v.category)}</span></td>
+              <td><span class="tag accent">${esc(v.religion)}</span></td>
+              <td><span class="rating-pill">&#9733; ${Number(v.rating || 4.8).toFixed(1)}</span></td>
+              <td><div>${esc(v.phone || '—')}</div><div class="muted" style="font-size:0.75rem">${esc(v.email || '')}</div></td>
+              <td>
+                ${canVendor ? `<button type="button" class="status-toggle-btn status-${esc(v.status)}" data-vtoggle="${v.id}|${esc(v.status)}"><span class="status-dot"></span>${esc(v.status)}</button>` : `<span class="tag">${esc(v.status)}</span>`}
+              </td>
+              <td>${canVendor ? `<button class="btn btn-secondary btn-sm" data-edit-vendor="${v.id}">Edit</button> <button class="btn btn-danger btn-sm" data-del-vendor="${v.id}">Delete</button>` : '—'}</td>
+            </tr>`).join('') || '<tr><td colspan="7" class="muted">No vendors added yet.</td></tr>'}</tbody>
+        </table></div>`;
+      $$('[data-vfilt]').forEach((b) => (b.onclick = () => { state.vendorFilter = b.dataset.vfilt; renderAdminTab(); }));
+      if (canVendor) {
+        $('#btn-add-vendor').onclick = () => openVendorEditor(null);
+        $$('[data-edit-vendor]').forEach((b) => (b.onclick = () => openVendorEditor(allV.find((x) => x.id === Number(b.dataset.editVendor)))));
+        $$('[data-vtoggle]').forEach((b) => (b.onclick = async () => {
+          const [id, cur] = b.dataset.vtoggle.split('|');
+          const next = cur === 'online' ? 'offline' : 'online';
+          await api(`/api/admin/vendors/${id}`, { method: 'PATCH', body: JSON.stringify({ status: next }) });
+          toast(`Vendor marked ${next}!`, 'success');
+          await loadAdminPanel();
+        }));
+        $$('[data-del-vendor]').forEach((b) => (b.onclick = async () => {
+          if (!confirm('Remove this vendor permanently?')) return;
+          await api(`/api/admin/vendors/${b.dataset.delVendor}`, { method: 'DELETE' });
+          toast('Vendor removed.');
+          await loadAdminPanel();
+        }));
+      }
+      return;
+    }
+
+    if (state.activeAdminTab === 'coupons') {
+      const canCp = can('coupons');
+      const rules = state.adminCache.couponRules || [];
+      const promos = state.adminCache.promoCodes || [];
+      const issued = state.adminCache.issuedCoupons || [];
+      const activeRules = rules.filter((r) => r.active && Number(r.weight) > 0);
+      const totalWeight = activeRules.reduce((s, r) => s + Number(r.weight), 0) || 1;
+      root.innerHTML = `
+        <div class="admin-toolbar">
+          <div>
+            <h2>Check-In Reward Pool & Rarity Odds (${rules.length})</h2>
+            <p class="muted">Full control over discount %, rarity tier, drop weight probability, validity days, code prefix, and faith scope.</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-outline btn-sm" id="btn-test-roll">Test Roll</button>
+            ${canCp ? '<button class="btn btn-primary btn-sm" id="btn-add-rule">+ Add Reward Rule</button>' : ''}
+          </div>
+        </div>
+        <div class="table-wrap" style="margin-bottom:24px"><table>
+          <thead><tr><th>Reward Label</th><th>Rarity</th><th>Discount</th><th>Weight / Live Drop Chance</th><th>Validity & Prefix</th><th>Faith</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>${rules.map((r) => {
+            const prob = r.active ? (Number(r.weight) / totalWeight) : 0;
+            const chance = prob * 100;
+            const oneIn = prob > 0 ? Math.max(1, Math.round(1 / prob)) : 0;
+            return `
+              <tr>
+                <td><strong>${esc(r.label)}</strong></td>
+                <td><span class="rarity-badge rarity-${esc(r.rarity_tier)}">${esc(r.rarity_tier)}</span></td>
+                <td><strong>${r.pct > 0 ? `${r.pct}% OFF` : 'No Win (0%)'}</strong></td>
+                <td>
+                  <div>Weight: <strong>${r.weight}</strong> · <strong>${chance >= 1 ? chance.toFixed(1) : chance.toFixed(2)}%</strong> ${r.active ? `<span class="muted">(≈ 1 in ${oneIn.toLocaleString()})</span>` : ''}</div>
+                  <div class="odds-bar"><div class="odds-fill" style="width:${Math.min(100, chance)}%"></div></div>
+                </td>
+                <td>${r.validity_days} days · <code>${esc(r.prefix)}</code></td>
+                <td><span class="tag accent">${esc(r.religion)}</span></td>
+                <td><span class="tag ${r.active ? 'green' : 'red'}">${r.active ? 'Active' : 'Paused'}</span></td>
+                <td>${canCp ? `<button class="btn btn-secondary btn-sm" data-edit-rule="${r.id}">Edit</button> <button class="btn btn-danger btn-sm" data-del-rule="${r.id}">Delete</button>` : '—'}</td>
+              </tr>`;
+          }).join('')}</tbody>
+        </table></div>
+
+        <div class="admin-toolbar">
+          <div>
+            <h2>Custom Promo Codes (${promos.length})</h2>
+            <p class="muted">Create festival or VIP checkout codes with min order, usage caps, and expiry dates.</p>
+          </div>
+          ${canCp ? '<button class="btn btn-primary btn-sm" id="btn-add-promo">+ Create Promo Code</button>' : ''}
+        </div>
+        <div class="table-wrap" style="margin-bottom:24px"><table>
+          <thead><tr><th>Code</th><th>Discount</th><th>Min Order</th><th>Uses</th><th>Expires</th><th>Faith</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>${promos.map((p) => `
+            <tr>
+              <td><code style="font-weight:800;font-size:0.95rem">${esc(p.code)}</code></td>
+              <td><strong>${p.pct}% OFF</strong></td>
+              <td>₹${p.min_order}</td>
+              <td>${p.used_count} / ${p.max_uses}</td>
+              <td>${esc(p.expires_at)}</td>
+              <td><span class="tag accent">${esc(p.religion)}</span></td>
+              <td><span class="tag ${p.active ? 'green' : 'red'}">${p.active ? 'Active' : 'Paused'}</span></td>
+              <td>${canCp ? `<button class="btn btn-secondary btn-sm" data-edit-promo="${p.id}">Edit</button> <button class="btn btn-danger btn-sm" data-del-promo="${p.id}">Delete</button>` : '—'}</td>
+            </tr>`).join('') || '<tr><td colspan="8" class="muted">No promo codes yet.</td></tr>'}</tbody>
+        </table></div>
+
+        <h2 style="margin-bottom:8px">Issued Check-In Coupons (${issued.length})</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Code</th><th>Reward</th><th>Discount</th><th>Place</th><th>Expires</th><th>Used</th></tr></thead>
+          <tbody>${issued.slice(0, 30).map((c) => `
+            <tr>
+              <td><code>${esc(c.code)}</code></td>
+              <td><span class="rarity-badge rarity-${esc(c.rarity_tier || 'Common')}">${esc(c.rarity_tier || 'Common')}</span> ${esc(c.label || '')}</td>
+              <td>${c.pct}%</td><td>${esc(c.place_name)}</td><td>${esc(c.expires_at)}</td>
+              <td><span class="tag ${c.used ? 'red' : 'green'}">${c.used ? 'Used' : 'Unused'}</span></td>
+            </tr>`).join('') || '<tr><td colspan="6" class="muted">No check-in coupons issued yet.</td></tr>'}</tbody>
+        </table></div>`;
+
+      $('#btn-test-roll').onclick = async () => {
+        const res = await api('/api/admin/coupon-rules/test-roll', { method: 'POST', body: JSON.stringify({ religion: state.faith }) });
+        if (!res.result) return toast('No active reward rules configured.', 'error');
+        toast(`Test Roll → [${res.result.rarity_tier}] ${res.result.label} (${res.chance_pct}% · ≈ 1 in ${res.odds_one_in || 1})`, 'success');
+      };
+      if (canCp) {
+        $('#btn-add-rule').onclick = () => openCouponRuleEditor(null);
+        $$('[data-edit-rule]').forEach((b) => (b.onclick = () => openCouponRuleEditor(rules.find((x) => x.id === Number(b.dataset.editRule)))));
+        $$('[data-del-rule]').forEach((b) => (b.onclick = async () => {
+          if (!confirm('Delete this reward rule?')) return;
+          await api(`/api/admin/coupon-rules/${b.dataset.delRule}`, { method: 'DELETE' });
+          await loadAdminPanel();
+        }));
+        $('#btn-add-promo').onclick = () => openPromoEditor(null);
+        $$('[data-edit-promo]').forEach((b) => (b.onclick = () => openPromoEditor(promos.find((x) => x.id === Number(b.dataset.editPromo)))));
+        $$('[data-del-promo]').forEach((b) => (b.onclick = async () => {
+          if (!confirm('Delete this promo code?')) return;
+          await api(`/api/admin/promo-codes/${b.dataset.delPromo}`, { method: 'DELETE' });
+          await loadAdminPanel();
         }));
       }
       return;
@@ -1781,6 +2183,366 @@
     };
   }
 
+  function renderPageStudio(pageKey, root, canEdit) {
+    const cfg = JSON.parse(JSON.stringify((state.pageConfigs && state.pageConfigs[pageKey]) || {}));
+    const lockHtml = canEdit ? '' : '<div class="lock-note"><strong>View Only:</strong> Only the Master Admin or admins granted <em>Pages Studio</em> permission can edit live pages.</div>';
+    const resetBtn = canEdit ? `<button type="button" class="btn btn-outline btn-sm" id="btn-page-reset">Reset Default</button>` : '';
+
+    const bindSaveAndReset = (collectFn) => {
+      if (!canEdit) return;
+      const form = $('#page-studio-form');
+      if (form) {
+        form.onsubmit = async (e) => {
+          e.preventDefault();
+          try {
+            const payload = collectFn(new FormData(form));
+            const res = await api(`/api/admin/page-config/${pageKey}`, {
+              method: 'PUT',
+              body: JSON.stringify({ config: payload }),
+            });
+            applyPageConfigs(res.pages);
+            toast(`"${pageKey}" page updated live for everyone!`, 'success');
+          } catch (err) { toast(err.message, 'error'); }
+        };
+      }
+      const rb = $('#btn-page-reset');
+      if (rb) {
+        rb.onclick = async () => {
+          if (!confirm(`Reset the "${pageKey}" page back to default text & images?`)) return;
+          try {
+            const res = await api(`/api/admin/page-config/${pageKey}/reset`, { method: 'POST' });
+            applyPageConfigs(res.pages);
+            toast(`"${pageKey}" page restored to defaults.`, 'success');
+            renderAdminTab();
+          } catch (err) { toast(err.message, 'error'); }
+        };
+      }
+    };
+
+    if (pageKey === 'login') {
+      const photos = Array.isArray(cfg.photos) && cfg.photos.length === 4
+        ? cfg.photos
+        : [
+            { url: '/assets/temple.jpg', alt: 'Temple courtyard' },
+            { url: '/assets/mosque.jpg', alt: 'Mosque courtyard' },
+            { url: '/assets/gurudwara.jpg', alt: 'Gurudwara sarovar' },
+            { url: '/assets/church.jpg', alt: 'Church courtyard' },
+          ];
+      root.innerHTML = `
+        <div class="admin-toolbar">
+          <div>
+            <h2>Pages Studio · Login Page</h2>
+            <p class="muted">Modify brand mark, headline, font, notice banner, button labels, and all 4 photos live.</p>
+          </div>
+          ${resetBtn}
+        </div>
+        ${lockHtml}
+        <div class="studio-preview">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+            <span class="brand-mark">${esc(cfg.brand_mark || 'FC')}</span>
+            <div><strong>${esc(cfg.brand_name || 'FaithConnect')}</strong><div style="font-size:0.76rem;opacity:0.8">${esc(cfg.brand_tagline || '')}</div></div>
+          </div>
+          <div style="font-family:'${esc(cfg.font_family || 'Fraunces')}', serif;font-size:1.3rem;font-weight:700;line-height:1.25">${esc(cfg.headline || '')}</div>
+          <div style="font-size:0.84rem;opacity:0.85;margin-top:6px">${esc(cfg.subtitle || '')}</div>
+          <div class="studio-preview-grid">${photos.map((ph) => `<img src="${esc(ph.url)}" alt="${esc(ph.alt || '')}">`).join('')}</div>
+        </div>
+        <div class="panel-card">
+          <form id="page-studio-form" class="form-grid">
+            <label>Brand Mark (2 letters) <input name="brand_mark" maxlength="4" value="${esc(cfg.brand_mark || 'FC')}" ${canEdit ? '' : 'disabled'}></label>
+            <label>Brand Name <input name="brand_name" value="${esc(cfg.brand_name || 'FaithConnect')}" ${canEdit ? '' : 'disabled'}></label>
+            <label>Brand Tagline <input name="brand_tagline" value="${esc(cfg.brand_tagline || '')}" ${canEdit ? '' : 'disabled'}></label>
+            <label>Headline Font <select name="font_family" ${canEdit ? '' : 'disabled'}>${PAGE_FONTS.map((f) => `<option value="${esc(f)}" ${cfg.font_family === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select></label>
+            <label class="full">Main Headline <textarea name="headline" rows="2" ${canEdit ? '' : 'disabled'}>${esc(cfg.headline || '')}</textarea></label>
+            <label class="full">Subtitle / Description <textarea name="subtitle" rows="2" ${canEdit ? '' : 'disabled'}>${esc(cfg.subtitle || '')}</textarea></label>
+            <label>New Account Tab Label <input name="tab_new_label" value="${esc(cfg.tab_new_label || 'New Account')}" ${canEdit ? '' : 'disabled'}></label>
+            <label>Login Tab Label <input name="tab_login_label" value="${esc(cfg.tab_login_label || 'Password Login')}" ${canEdit ? '' : 'disabled'}></label>
+            <label>Forgot Tab Label <input name="tab_forgot_label" value="${esc(cfg.tab_forgot_label || 'Forgot Password')}" ${canEdit ? '' : 'disabled'}></label>
+            <label>Login Button Text <input name="cta_login_label" value="${esc(cfg.cta_login_label || 'Sign In')}" ${canEdit ? '' : 'disabled'}></label>
+            <label class="full">Verify Button Text <input name="cta_verify_label" value="${esc(cfg.cta_verify_label || 'Send Real Verification Email')}" ${canEdit ? '' : 'disabled'}></label>
+            <label style="flex-direction:row;align-items:center;gap:8px" class="full">
+              <input type="checkbox" name="notice_enabled" ${cfg.notice_enabled ? 'checked' : ''} ${canEdit ? '' : 'disabled'}> Show Notice Banner on Login Page
+            </label>
+            <label class="full">Notice Banner Text <input name="notice_text" value="${esc(cfg.notice_text || '')}" placeholder="e.g. Festival offer live after login!" ${canEdit ? '' : 'disabled'}></label>
+
+            <div class="full" style="margin-top:8px"><strong style="font-size:0.9rem">4 Login Page Photos (Upload or Paste URL)</strong></div>
+            ${photos.map((ph, i) => `
+              <div class="photo-edit-card">
+                <img id="lp-prev-${i}" src="${esc(ph.url)}" alt="${esc(ph.alt || '')}">
+                <label>Photo ${i + 1} URL <input name="photo_url_${i}" id="lp-url-${i}" value="${esc(ph.url)}" ${canEdit ? '' : 'disabled'}></label>
+                <label>Caption / Alt <input name="photo_alt_${i}" value="${esc(ph.alt || '')}" ${canEdit ? '' : 'disabled'}></label>
+                ${canEdit ? `<input type="file" id="lp-file-${i}" accept="image/*" style="font-size:0.78rem">` : ''}
+              </div>`).join('')}
+
+            ${canEdit ? '<button type="submit" class="btn btn-primary full">Save & Publish Login Page Live</button>' : ''}
+          </form>
+        </div>`;
+      if (canEdit) {
+        [0, 1, 2, 3].forEach((i) => wireImageUpload(`#lp-file-${i}`, `#lp-url-${i}`, `#lp-prev-${i}`));
+      }
+      bindSaveAndReset((fd) => ({
+        brand_mark: fd.get('brand_mark'),
+        brand_name: fd.get('brand_name'),
+        brand_tagline: fd.get('brand_tagline'),
+        font_family: fd.get('font_family'),
+        headline: fd.get('headline'),
+        subtitle: fd.get('subtitle'),
+        tab_new_label: fd.get('tab_new_label'),
+        tab_login_label: fd.get('tab_login_label'),
+        tab_forgot_label: fd.get('tab_forgot_label'),
+        cta_verify_label: fd.get('cta_verify_label'),
+        cta_login_label: fd.get('cta_login_label'),
+        notice_enabled: fd.get('notice_enabled') === 'on',
+        notice_text: fd.get('notice_text'),
+        photos: [0, 1, 2, 3].map((i) => ({ url: fd.get(`photo_url_${i}`), alt: fd.get(`photo_alt_${i}`) })),
+      }));
+      return;
+    }
+
+    if (pageKey === 'religion') {
+      const cards = cfg.cards || {};
+      const faiths = ['hindu', 'muslim', 'sikh', 'christian'];
+      root.innerHTML = `
+        <div class="admin-toolbar">
+          <div>
+            <h2>Pages Studio · Religion Selection Screen</h2>
+            <p class="muted">Edit the onboarding headline and each of the 4 tradition cards (Hindu, Muslim, Sikh, Christian).</p>
+          </div>
+          ${resetBtn}
+        </div>
+        ${lockHtml}
+        <div class="panel-card">
+          <form id="page-studio-form" class="form-grid">
+            <label class="full">Screen Headline <input name="headline" value="${esc(cfg.headline || '')}" ${canEdit ? '' : 'disabled'}></label>
+            <label class="full">Screen Subtitle <textarea name="subtitle" rows="2" ${canEdit ? '' : 'disabled'}>${esc(cfg.subtitle || '')}</textarea></label>
+            ${faiths.map((f) => {
+              const c = cards[f] || {};
+              return `
+                <div class="photo-edit-card">
+                  <strong style="text-transform:uppercase;font-size:0.8rem;color:var(--accent)">${f} Card</strong>
+                  <img id="rel-prev-${f}" src="${esc(c.image || '')}" alt="${f}">
+                  <label>Image URL <input name="img_${f}" id="rel-url-${f}" value="${esc(c.image || '')}" ${canEdit ? '' : 'disabled'}></label>
+                  ${canEdit ? `<input type="file" id="rel-file-${f}" accept="image/*" style="font-size:0.78rem">` : ''}
+                  <label>Tagline <input name="tag_${f}" value="${esc(c.tag || '')}" ${canEdit ? '' : 'disabled'}></label>
+                  <label>Title <input name="title_${f}" value="${esc(c.title || '')}" ${canEdit ? '' : 'disabled'}></label>
+                  <label>Description <textarea name="desc_${f}" rows="2" ${canEdit ? '' : 'disabled'}>${esc(c.desc || '')}</textarea></label>
+                </div>`;
+            }).join('')}
+            ${canEdit ? '<button type="submit" class="btn btn-primary full">Save & Publish Religion Screen</button>' : ''}
+          </form>
+        </div>`;
+      if (canEdit) {
+        faiths.forEach((f) => wireImageUpload(`#rel-file-${f}`, `#rel-url-${f}`, `#rel-prev-${f}`));
+      }
+      bindSaveAndReset((fd) => {
+        const nextCards = {};
+        faiths.forEach((f) => {
+          nextCards[f] = {
+            image: fd.get(`img_${f}`),
+            tag: fd.get(`tag_${f}`),
+            title: fd.get(`title_${f}`),
+            desc: fd.get(`desc_${f}`),
+          };
+        });
+        return { headline: fd.get('headline'), subtitle: fd.get('subtitle'), cards: nextCards };
+      });
+      return;
+    }
+
+    if (pageKey === 'home') {
+      root.innerHTML = `
+        <div class="admin-toolbar">
+          <div>
+            <h2>Pages Studio · Home & Places Page</h2>
+            <p class="muted">Control the top announcement banner, custom hero title override, and stat labels. Leave heading blank to keep auto-translated text.</p>
+          </div>
+          ${resetBtn}
+        </div>
+        ${lockHtml}
+        <div class="panel-card">
+          <form id="page-studio-form" class="form-grid">
+            <label style="flex-direction:row;align-items:center;gap:8px" class="full">
+              <input type="checkbox" name="announcement_enabled" ${cfg.announcement_enabled ? 'checked' : ''} ${canEdit ? '' : 'disabled'}> Show Top Announcement Banner on Home Page
+            </label>
+            <label class="full">Announcement Text <input name="announcement_text" value="${esc(cfg.announcement_text || '')}" ${canEdit ? '' : 'disabled'}></label>
+            <label>Banner Color Tone
+              <select name="announcement_tone" ${canEdit ? '' : 'disabled'}>
+                ${['emerald', 'saffron', 'dark'].map((t) => `<option value="${t}" ${cfg.announcement_tone === t ? 'selected' : ''}>${t}</option>`).join('')}
+              </select>
+            </label>
+            <label>Stat 1 Label <input name="stat_spaces_label" value="${esc(cfg.stat_spaces_label || 'Verified Spaces')}" ${canEdit ? '' : 'disabled'}></label>
+            <label>Stat 2 Label <input name="stat_coupons_label" value="${esc(cfg.stat_coupons_label || 'Active Coupons')}" ${canEdit ? '' : 'disabled'}></label>
+            <label class="full">Custom Places Heading Override (optional) <input name="places_heading_override" value="${esc(cfg.places_heading_override || '')}" placeholder="Leave blank for auto-faith/language heading" ${canEdit ? '' : 'disabled'}></label>
+            <label class="full">Custom Places Subtitle Override (optional) <textarea name="places_subtitle_override" rows="2" placeholder="Leave blank for default" ${canEdit ? '' : 'disabled'}>${esc(cfg.places_subtitle_override || '')}</textarea></label>
+            ${canEdit ? '<button type="submit" class="btn btn-primary full">Save & Publish Home Settings</button>' : ''}
+          </form>
+        </div>`;
+      bindSaveAndReset((fd) => ({
+        announcement_enabled: fd.get('announcement_enabled') === 'on',
+        announcement_text: fd.get('announcement_text'),
+        announcement_tone: fd.get('announcement_tone'),
+        stat_spaces_label: fd.get('stat_spaces_label'),
+        stat_coupons_label: fd.get('stat_coupons_label'),
+        places_heading_override: fd.get('places_heading_override'),
+        places_subtitle_override: fd.get('places_subtitle_override'),
+      }));
+      return;
+    }
+
+    // Store / Clergy / Services generic header & banner editor
+    const titleMap = { store: 'Store Header & Promo Strip', clergy: 'Pandit Ji / Clergy Header', services: 'Ceremony Packages Header' };
+    root.innerHTML = `
+      <div class="admin-toolbar">
+        <div>
+          <h2>Pages Studio · ${esc(titleMap[pageKey] || pageKey)}</h2>
+          <p class="muted">Add an optional announcement banner or override the default heading & subtitle for this page.</p>
+        </div>
+        ${resetBtn}
+      </div>
+      ${lockHtml}
+      <div class="panel-card">
+        <form id="page-studio-form" class="form-grid">
+          <label style="flex-direction:row;align-items:center;gap:8px" class="full">
+            <input type="checkbox" name="banner_enabled" ${cfg.banner_enabled ? 'checked' : ''} ${canEdit ? '' : 'disabled'}> Show Banner Strip on This Page
+          </label>
+          <label class="full">Banner Message <input name="banner_text" value="${esc(cfg.banner_text || '')}" ${canEdit ? '' : 'disabled'}></label>
+          <label class="full">Custom Heading Override (optional) <input name="heading_override" value="${esc(cfg.heading_override || '')}" placeholder="Leave blank for auto-faith/language heading" ${canEdit ? '' : 'disabled'}></label>
+          <label class="full">Custom Subtitle Override (optional) <textarea name="subtitle_override" rows="2" placeholder="Leave blank for default" ${canEdit ? '' : 'disabled'}>${esc(cfg.subtitle_override || '')}</textarea></label>
+          ${canEdit ? `<button type="submit" class="btn btn-primary full">Save & Publish ${esc(titleMap[pageKey] || pageKey)}</button>` : ''}
+        </form>
+      </div>`;
+    bindSaveAndReset((fd) => ({
+      banner_enabled: fd.get('banner_enabled') === 'on',
+      banner_text: fd.get('banner_text'),
+      heading_override: fd.get('heading_override'),
+      subtitle_override: fd.get('subtitle_override'),
+    }));
+  }
+
+  function openVendorEditor(existing) {
+    const isEdit = Boolean(existing);
+    const v = existing || { name: '', business_name: '', category: 'Puja Kits & Samagri', religion: state.faith, phone: '', email: '', address: '', photo: '/assets/essentials.jpg', rating: 4.8, verified: 1, status: 'online', notes: '' };
+    showModal(`
+      <h2>${isEdit ? 'Edit Vendor Partner' : 'Add New Vendor'}</h2>
+      <form id="vendor-edit-form" class="form-grid" style="margin-top:12px">
+        <div class="full upload-row">
+          <img id="vnd-preview" src="${esc(v.photo || '/assets/essentials.jpg')}" class="avatar">
+          <div style="flex:1">
+            <label>Photo / Logo URL <input name="photo" id="vnd-photo-url" value="${esc(v.photo)}"></label>
+            <input type="file" id="vnd-photo-file" accept="image/*" style="margin-top:6px;font-size:0.8rem">
+          </div>
+        </div>
+        <label>Business / Shop Name <input name="business_name" value="${esc(v.business_name)}" required></label>
+        <label>Owner / Contact Name <input name="name" value="${esc(v.name)}" required></label>
+        <label>Category <input name="category" value="${esc(v.category)}" placeholder="Samagri, Brassware, Flowers..."></label>
+        <label>Faith Scope <select name="religion">${['all', 'hindu', 'muslim', 'sikh', 'christian'].map((f) => `<option value="${f}" ${v.religion === f ? 'selected' : ''}>${f}</option>`).join('')}</select></label>
+        <label>Phone <input name="phone" value="${esc(v.phone)}"></label>
+        <label>Email <input name="email" type="email" value="${esc(v.email)}"></label>
+        <label>Rating (1–5) <input name="rating" type="number" step="0.1" min="1" max="5" value="${v.rating}"></label>
+        <label>Status <select name="status">${['online', 'offline', 'pending'].map((st) => `<option value="${st}" ${v.status === st ? 'selected' : ''}>${st}</option>`).join('')}</select></label>
+        <label class="full">Address <input name="address" value="${esc(v.address)}"></label>
+        <label class="full">Notes <textarea name="notes">${esc(v.notes)}</textarea></label>
+        <label style="flex-direction:row;align-items:center;gap:8px" class="full"><input type="checkbox" name="verified" ${v.verified ? 'checked' : ''}> Verified Vendor Badge</label>
+        <button type="submit" class="btn btn-primary full">${isEdit ? 'Save Vendor' : 'Add Vendor'}</button>
+      </form>
+    `);
+    wireImageUpload('#vnd-photo-file', '#vnd-photo-url', '#vnd-preview');
+    $('#vendor-edit-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      await api(isEdit ? `/api/admin/vendors/${v.id}` : '/api/admin/vendors', {
+        method: isEdit ? 'PATCH' : 'POST',
+        body: JSON.stringify({
+          ...Object.fromEntries(fd.entries()),
+          rating: Number(fd.get('rating') || 4.8),
+          verified: fd.get('verified') === 'on',
+        }),
+      });
+      closeModal(); toast('Vendor saved!', 'success'); await loadAdminPanel();
+    };
+  }
+
+  function openCouponRuleEditor(existing) {
+    const isEdit = Boolean(existing);
+    const r = existing || { label: '', religion: 'all', pct: 5, weight: 1, rarity_tier: 'Rare', validity_days: 15, prefix: 'FC', active: 1 };
+    showModal(`
+      <h2>${isEdit ? 'Edit Reward Rule' : 'Add Check-In Reward Rule'}</h2>
+      <p class="muted" style="margin-bottom:8px">Tip: Keep total pool weights summing to <strong>100</strong> so each weight equals the exact % chance (e.g. <strong>1</strong> = 1% / 1 in 100 · <strong>0.1</strong> = 0.1% / 1 in 1,000).</p>
+      <div class="odds-preset-row" style="margin-bottom:12px">
+        <button type="button" class="chip-btn" data-rpreset="Common|60|2">Common (60% · 2%)</button>
+        <button type="button" class="chip-btn" data-rpreset="Uncommon|20|5">Uncommon (20% · 5%)</button>
+        <button type="button" class="chip-btn" data-rpreset="Rare|1|10">Rare (1 in 100 · 10%)</button>
+        <button type="button" class="chip-btn" data-rpreset="Epic|0.1|25">Epic (1 in 1,000 · 25%)</button>
+        <button type="button" class="chip-btn" data-rpreset="Legendary|0.01|50">Legendary (1 in 10,000 · 50%)</button>
+      </div>
+      <form id="rule-edit-form" class="form-grid">
+        <label class="full">Reward Label <input name="label" id="rule-label" value="${esc(r.label)}" placeholder="e.g. Epic 25% Blessing Jackpot" required></label>
+        <label>Discount % (0–90) <input type="number" name="pct" id="rule-pct" min="0" max="90" value="${r.pct}" required></label>
+        <label>Rarity Weight (min 0.01) <input type="number" step="0.01" name="weight" id="rule-weight" min="0.01" value="${r.weight}" required></label>
+        <label>Rarity Tier <select name="rarity_tier" id="rule-tier">${['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'None'].map((t) => `<option value="${t}" ${r.rarity_tier === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label>Validity (Days) <input type="number" name="validity_days" min="0" value="${r.validity_days}"></label>
+        <label>Code Prefix <input name="prefix" value="${esc(r.prefix)}" maxlength="8" placeholder="FC"></label>
+        <label>Faith Scope <select name="religion">${['all', 'hindu', 'muslim', 'sikh', 'christian'].map((f) => `<option value="${f}" ${r.religion === f ? 'selected' : ''}>${f}</option>`).join('')}</select></label>
+        <label style="flex-direction:row;align-items:center;gap:8px" class="full"><input type="checkbox" name="active" ${r.active ? 'checked' : ''}> Active in Live Check-In Pool</label>
+        <button type="submit" class="btn btn-primary full">${isEdit ? 'Save Reward Rule' : 'Create Reward Rule'}</button>
+      </form>
+    `);
+    $$('[data-rpreset]').forEach((btn) => (btn.onclick = () => {
+      const [tier, w, pct] = btn.dataset.rpreset.split('|');
+      $('#rule-tier').value = tier;
+      $('#rule-weight').value = w;
+      $('#rule-pct').value = pct;
+      if (!$('#rule-label').value.trim()) $('#rule-label').value = `${tier} ${pct}% Reward`;
+    }));
+    $('#rule-edit-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      await api(isEdit ? `/api/admin/coupon-rules/${r.id}` : '/api/admin/coupon-rules', {
+        method: isEdit ? 'PATCH' : 'POST',
+        body: JSON.stringify({
+          label: fd.get('label'), pct: Number(fd.get('pct')), weight: Number(fd.get('weight')),
+          rarity_tier: fd.get('rarity_tier'), validity_days: Number(fd.get('validity_days')),
+          prefix: fd.get('prefix'), religion: fd.get('religion'), active: fd.get('active') === 'on',
+        }),
+      });
+      closeModal(); toast('Reward rule saved!', 'success'); await loadAdminPanel();
+    };
+  }
+
+  function openPromoEditor(existing) {
+    const isEdit = Boolean(existing);
+    const defaultExp = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
+    const p = existing || { code: '', pct: 10, min_order: 200, max_uses: 100, expires_at: defaultExp, religion: 'all', active: 1, notes: '' };
+    showModal(`
+      <h2>${isEdit ? `Edit Promo ${esc(p.code)}` : 'Create Promo Code'}</h2>
+      <form id="promo-edit-form" class="form-grid" style="margin-top:12px">
+        <label>Promo Code <input name="code" value="${esc(p.code)}" ${isEdit ? 'readonly' : 'required'} placeholder="e.g. DIWALI15"></label>
+        <label>Discount % <input type="number" name="pct" min="1" max="90" value="${p.pct}" required></label>
+        <label>Min Order (₹) <input type="number" name="min_order" min="0" value="${p.min_order}"></label>
+        <label>Max Uses <input type="number" name="max_uses" min="1" value="${p.max_uses}"></label>
+        <label>Expiry Date <input type="date" name="expires_at" value="${esc(p.expires_at)}" required></label>
+        <label>Faith Scope <select name="religion">${['all', 'hindu', 'muslim', 'sikh', 'christian'].map((f) => `<option value="${f}" ${p.religion === f ? 'selected' : ''}>${f}</option>`).join('')}</select></label>
+        <label class="full">Notes <input name="notes" value="${esc(p.notes)}"></label>
+        <label style="flex-direction:row;align-items:center;gap:8px" class="full"><input type="checkbox" name="active" ${p.active ? 'checked' : ''}> Active at Checkout</label>
+        <button type="submit" class="btn btn-primary full">${isEdit ? 'Save Promo' : 'Publish Promo Code'}</button>
+      </form>
+    `);
+    $('#promo-edit-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        await api(isEdit ? `/api/admin/promo-codes/${p.id}` : '/api/admin/promo-codes', {
+          method: isEdit ? 'PATCH' : 'POST',
+          body: JSON.stringify({
+            code: fd.get('code'), pct: Number(fd.get('pct')), min_order: Number(fd.get('min_order')),
+            max_uses: Number(fd.get('max_uses')), expires_at: fd.get('expires_at'),
+            religion: fd.get('religion'), notes: fd.get('notes'), active: fd.get('active') === 'on',
+          }),
+        });
+        closeModal(); toast('Promo code saved!', 'success'); await loadAdminPanel(); await loadAllData();
+      } catch (err) { toast(err.message, 'error'); }
+    };
+  }
+
   // ============================================================
   // STATIC EVENT BINDINGS
   // ============================================================
@@ -1795,73 +2557,123 @@
     $$('.auth-tab').forEach((btn) => (btn.onclick = () => switchAuthMode(btn.dataset.authMode)));
     $('#btn-go-forgot').onclick = () => switchAuthMode('forgot');
 
-    // Step 1: No-OTP Verification Link Signup
+    // Real Firebase Auth Email Verification Signup (no fake preview links!)
     $('#form-send-verify').onsubmit = async (e) => {
       e.preventDefault();
+      const name = $('#verify-name').value.trim();
+      const phone = $('#verify-phone').value.trim();
       const email = $('#verify-email').value.trim();
+      const password = $('#verify-password').value;
+      const box = $('#verify-link-preview');
+      const btn = $('#btn-send-real-verify');
+      btn.disabled = true;
+      btn.textContent = 'Sending verification email...';
       try {
-        const res = await api('/api/auth/send-verification', {
+        if (!window.FaithFirebase?.registerAndSendEmail) {
+          throw new Error('Firebase Auth is still loading. Please wait 2 seconds and try again.');
+        }
+        const fbRes = await window.FaithFirebase.registerAndSendEmail(email, password);
+        if (!fbRes.ok) {
+          throw new Error(fbRes.message || 'Could not send verification email from Firebase.');
+        }
+        const apiRes = await api('/api/auth/register-real', {
           method: 'POST',
-          body: JSON.stringify({
-            name: $('#verify-name').value,
-            phone: $('#verify-phone').value,
-            email,
-          }),
+          body: JSON.stringify({ name, phone, email, password, idToken: fbRes.idToken }),
         });
-        const box = $('#verify-link-preview');
+        if (apiRes.verified && apiRes.user) {
+          toast('Email verified! Welcome to FaithConnect.', 'success');
+          return handleAuthenticated(apiRes.user);
+        }
         box.innerHTML = `
-          <div><strong>Demo Email Preview for ${esc(res.email)}:</strong></div>
-          <div style="font-size:0.82rem;margin:4px 0">No SMTP connected locally — tap below to verify your email & phone and create your password:</div>
-          <a href="${esc(res.verify_url)}" class="btn btn-primary btn-sm" style="margin-top:6px">Tap to Verify Account</a>
+          <div><strong>Real verification email sent to ${esc(email)}!</strong></div>
+          <div style="font-size:0.82rem;margin:5px 0">Open your inbox (and check Spam/Promotions), tap the Firebase verification link, then click below:</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-check-verified">I Verified My Email — Continue</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-resend-verify">Resend Email</button>
+          </div>
         `;
         box.classList.remove('hidden');
-        toast('Verification link generated! Tap the button to verify.', 'success');
+        toast(`Verification link emailed to ${email}!`, 'success');
+
+        $('#btn-check-verified').onclick = async () => {
+          try {
+            const rl = await window.FaithFirebase.reloadAndGetIdToken();
+            if (!rl.ok) return toast(rl.error, 'error');
+            const confirmRes = await api('/api/auth/confirm-firebase-email', {
+              method: 'POST',
+              body: JSON.stringify({ idToken: rl.idToken }),
+            });
+            toast('Email verified successfully!', 'success');
+            handleAuthenticated(confirmRes.user);
+          } catch (err) { toast(err.message, 'error'); }
+        };
+        $('#btn-resend-verify').onclick = async () => {
+          const rs = await window.FaithFirebase.resendEmailVerification().catch((x) => ({ ok: false, error: x.message }));
+          toast(rs.ok ? 'Verification email resent!' : (rs.error || 'Could not resend.'), rs.ok ? 'success' : 'error');
+        };
       } catch (err) {
         if (err.data && err.data.requirePassword) {
           switchAuthMode('password');
           $('#login-identifier').value = email;
         }
         toast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Send Real Verification Email';
       }
     };
 
-    // Returning Password Login
+    // Password Login (local backend for Master Admin/Sub-Admins + Firebase Auth fallback for real-verified users)
     $('#form-login-password').onsubmit = async (e) => {
       e.preventDefault();
+      const identifier = $('#login-identifier').value.trim();
+      const password = $('#login-password').value;
       try {
         const { user } = await api('/api/auth/login', {
           method: 'POST',
-          body: JSON.stringify({ identifier: $('#login-identifier').value, password: $('#login-password').value }),
+          body: JSON.stringify({ identifier, password }),
         });
-        handleAuthenticated(user);
-      } catch (err) { toast(err.message, 'error'); }
+        return handleAuthenticated(user);
+      } catch (localErr) {
+        if (identifier.includes('@') && window.FaithFirebase?.signInFirebase) {
+          const fbRes = await window.FaithFirebase.signInFirebase(identifier, password);
+          if (fbRes.ok) {
+            if (!fbRes.emailVerified) {
+              toast('Please verify your email from your inbox before logging in.', 'error');
+              return;
+            }
+            try {
+              const sess = await api('/api/auth/firebase-login', {
+                method: 'POST',
+                body: JSON.stringify({ idToken: fbRes.idToken }),
+              });
+              return handleAuthenticated(sess.user);
+            } catch (e2) { return toast(e2.message, 'error'); }
+          }
+        }
+        toast(localErr.message, 'error');
+      }
     };
 
-    // Forgot Password via Verified Email Link (+ Firebase Auth Reset Email when enabled)
+    // Real Forgot Password via Firebase Auth inbox email (no fake link on screen!)
     $('#form-forgot-password').onsubmit = async (e) => {
       e.preventDefault();
       const email = $('#forgot-email').value.trim();
       try {
-        const res = await api('/api/auth/forgot-password', {
-          method: 'POST',
-          body: JSON.stringify({ email }),
-        });
-        let fbNote = '';
+        const box = $('#reset-link-preview');
         if (window.FaithFirebase?.trySendPasswordReset) {
           const fbRes = await window.FaithFirebase.trySendPasswordReset(email);
-          fbNote = fbRes.ok
-            ? '<div style="color:var(--success);font-size:0.82rem;margin-top:4px">Firebase also sent a password reset email to your inbox.</div>'
-            : '';
+          if (fbRes.ok) {
+            box.innerHTML = `<strong>Real password reset email sent to ${esc(email)}.</strong><div style="font-size:0.82rem;margin-top:4px">Open your inbox (and Spam folder), click the link to set your new password, then sign in on Password Login.</div>`;
+            box.classList.remove('hidden');
+            toast('Password reset email sent!', 'success');
+            return;
+          }
         }
-        const box = $('#reset-link-preview');
-        box.innerHTML = `
-          <div><strong>Verified Email Reset Link for ${esc(res.email)}:</strong></div>
-          <div style="font-size:0.82rem;margin:4px 0">Tap below to set a new password:</div>
-          <a href="${esc(res.reset_url)}" class="btn btn-primary btn-sm" style="margin-top:6px">Reset My Password</a>
-          ${fbNote}
-        `;
+        const res = await api('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) });
+        box.innerHTML = `<div>${esc(res.message)}</div>`;
         box.classList.remove('hidden');
-        toast('Password reset link ready!', 'success');
+        toast(res.message, 'success');
       } catch (err) { toast(err.message, 'error'); }
     };
 
@@ -1877,11 +2689,18 @@
       };
     });
 
-    // Header actions
+    // Header actions (EN -> HI -> UR cycle + top-right Theme button)
     $$('.nav-btn').forEach((btn) => (btn.onclick = () => switchTab(btn.dataset.tab)));
     $('#nav-brand-link').onclick = (e) => { e.preventDefault(); switchTab('places'); };
     $('#btn-switch-faith').onclick = () => showReligionScreen();
-    $('#btn-lang-toggle').onclick = () => { state.lang = state.lang === 'en' ? 'hi' : 'en'; applyFaithTheme(); renderPlaces(); renderClergy(); };
+    $('#btn-open-theme').onclick = openThemeStudio;
+    $('#btn-lang-toggle').onclick = () => {
+      state.lang = state.lang === 'en' ? 'hi' : state.lang === 'hi' ? 'ur' : 'en';
+      localStorage.setItem('fc_lang', state.lang);
+      applyFaithTheme();
+      renderPlaces();
+      renderClergy();
+    };
     $('#btn-prayer-alerts').onclick = async () => {
       if (!state.alertsEnabled) {
         if ('Notification' in window && Notification.permission === 'default') {
