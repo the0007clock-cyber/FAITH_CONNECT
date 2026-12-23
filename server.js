@@ -759,12 +759,18 @@ function broadcastPublic(event, payload = {}) {
 }
 
 function getFeatureFlags() {
-  const rows = db.prepare('SELECT key, value, label, description, updated_at FROM app_settings ORDER BY key ASC').all();
+  const rows = db.prepare(`SELECT key, value, label, description, updated_at FROM app_settings WHERE key LIKE 'feature_%' ORDER BY key ASC`).all();
   const flags = {};
   for (const r of rows) {
     flags[r.key] = r.value === 'true';
   }
   return { flags, items: rows.map((r) => ({ ...r, enabled: r.value === 'true' })) };
+}
+
+function getCustomFonts() {
+  const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get('custom_fonts_json');
+  const arr = row ? safeParseJSON(row.value, []) : [];
+  return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && /^[A-Za-z0-9\s\-]{2,40}$/.test(x)) : [];
 }
 
 function isFeatureEnabled(key) {
@@ -794,6 +800,7 @@ app.get('/api/stream', (_req, res) => {
   res.flushHeaders?.();
   res.write(`event: features_updated\ndata: ${JSON.stringify(getFeatureFlags())}\n\n`);
   res.write(`event: pages_updated\ndata: ${JSON.stringify(getPageConfigs())}\n\n`);
+  res.write(`event: fonts_updated\ndata: ${JSON.stringify({ fonts: getCustomFonts() })}\n\n`);
   publicSseClients.add(res);
   const hb = setInterval(() => {
     try { res.write(': ping\n\n'); } catch { clearInterval(hb); publicSseClients.delete(res); }
@@ -807,6 +814,10 @@ app.get('/api/features', (_req, res) => {
 
 app.get('/api/page-config', (_req, res) => {
   res.json(getPageConfigs());
+});
+
+app.get('/api/fonts', (_req, res) => {
+  res.json({ fonts: getCustomFonts() });
 });
 
 // ============================================================
@@ -2013,6 +2024,45 @@ app.post('/api/admin/page-config/:page/reset', requireAdmin, requirePagesPerm, (
   broadcastPublic('pages_updated', payload);
   broadcastAdmin('pages_updated', payload);
   res.json({ page: pageKey, config: payload.pages[pageKey], pages: payload.pages });
+});
+
+// ============================================================
+// ADMIN CRUD: CUSTOM GOOGLE FONTS (Rich Text Editor)
+// ============================================================
+app.post('/api/admin/fonts', requireAdmin, (req, res) => {
+  const name = String(req.body.name || '').trim().replace(/\s+/g, ' ');
+  if (!/^[A-Za-z0-9\s\-]{2,40}$/.test(name)) {
+    return res.status(400).json({ error: 'Enter a valid Google Font name (letters, numbers, spaces only, e.g. Oswald, Pacifico, Kalam).' });
+  }
+  const existing = getCustomFonts();
+  if (existing.some((f) => f.toLowerCase() === name.toLowerCase())) {
+    return res.json({ fonts: existing, added: false });
+  }
+  if (existing.length >= 12) {
+    return res.status(400).json({ error: 'Maximum 12 custom fonts allowed.' });
+  }
+  const next = [...existing, name];
+  db.prepare(`
+    INSERT INTO app_settings (key, value, label, description, updated_at)
+    VALUES ('custom_fonts_json', ?, 'Custom Google Fonts', 'Extra fonts added by Admin for the rich text editor.', datetime('now'))
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')
+  `).run(JSON.stringify(next));
+
+  logAudit({ actor: req.user, action: 'CUSTOM_FONT_ADDED', targetType: 'font', targetId: name, details: `Added Google Font "${name}" to the rich text editor.` });
+  broadcastPublic('fonts_updated', { fonts: next });
+  res.status(201).json({ fonts: next, added: true });
+});
+
+app.delete('/api/admin/fonts/:name', requireAdmin, requireMasterAdmin('BLOCKED_FONT_DELETE'), (req, res) => {
+  const target = decodeURIComponent(req.params.name || '').trim().toLowerCase();
+  const next = getCustomFonts().filter((f) => f.toLowerCase() !== target);
+  db.prepare(`
+    INSERT INTO app_settings (key, value, label, description, updated_at)
+    VALUES ('custom_fonts_json', ?, 'Custom Google Fonts', 'Extra fonts added by Admin for the rich text editor.', datetime('now'))
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')
+  `).run(JSON.stringify(next));
+  broadcastPublic('fonts_updated', { fonts: next });
+  res.json({ fonts: next });
 });
 
 // Express 5 error handler

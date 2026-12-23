@@ -22,7 +22,24 @@
     { id: 'dark', name: 'Midnight Dark', bg: '#101318', surface: '#181c24', surfaceSoft: '#222834', line: '#2d3544', ink: '#f3f4f6', muted: '#9ca3af', accent: '#ff784f', accentSoft: '#351f1a', highlight: '#fbbf24' },
   ];
 
-  const PAGE_FONTS = ['Fraunces', 'Plus Jakarta Sans', 'Poppins', 'Playfair Display', 'Cinzel', 'Lora', 'Noto Sans Devanagari', 'Noto Sans Arabic'];
+  const BUILTIN_FONTS = [
+    'Plus Jakarta Sans',
+    'Fraunces',
+    'Poppins',
+    'Playfair Display',
+    'Cinzel',
+    'Lora',
+    'Montserrat',
+    'Raleway',
+    'Merriweather',
+    'Cormorant Garamond',
+    'Dancing Script',
+    'DM Sans',
+    'Space Grotesk',
+    'Noto Sans Devanagari',
+    'Noto Sans Arabic',
+  ];
+  const PAGE_FONTS = BUILTIN_FONTS;
 
   const state = {
     user: null,
@@ -31,6 +48,7 @@
     activeTab: 'places',
     activeAdminTab: 'overview',
     pageConfigs: {},
+    customFonts: [],
     features: {
       feature_community: true,
       feature_notifications: true,
@@ -93,6 +111,192 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  function getAllFonts() {
+    const merged = [...BUILTIN_FONTS];
+    (state.customFonts || []).forEach((f) => {
+      if (f && !merged.some((x) => x.toLowerCase() === f.toLowerCase())) merged.push(f);
+    });
+    return merged;
+  }
+
+  function loadGoogleFonts(fontNames) {
+    (fontNames || []).forEach((name) => {
+      const clean = String(name || '').trim();
+      if (!/^[A-Za-z0-9\s\-]{2,40}$/.test(clean)) return;
+      if (BUILTIN_FONTS.some((b) => b.toLowerCase() === clean.toLowerCase())) return;
+      const id = 'gfont-' + clean.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      if (document.getElementById(id)) return;
+      const link = document.createElement('link');
+      link.id = id;
+      link.rel = 'stylesheet';
+      link.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(clean).replace(/%20/g, '+')}:ital,wght@0,400;0,600;0,700;1,400&display=swap`;
+      document.head.appendChild(link);
+    });
+  }
+
+  // Strict allowlist XSS sanitizer for rich text descriptions
+  function sanitizeRichHtml(input) {
+    const raw = String(input ?? '');
+    if (!raw.trim()) return '';
+    if (!/[<>]/.test(raw)) return esc(raw).replace(/\n/g, '<br>');
+    const doc = new DOMParser().parseFromString(`<div>${raw}</div>`, 'text/html');
+    const ALLOWED_TAGS = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'BR', 'P', 'DIV', 'SPAN', 'UL', 'OL', 'LI', 'FONT']);
+    const ALLOWED_STYLES = new Set(['font-family', 'font-size', 'color', 'font-weight', 'font-style', 'text-decoration']);
+    const walk = (node) => {
+      if (node.nodeType === 3) return esc(node.nodeValue || '');
+      if (node.nodeType !== 1) return '';
+      const tag = node.tagName.toUpperCase();
+      if (['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'SVG'].includes(tag)) return '';
+      const inner = Array.from(node.childNodes).map(walk).join('');
+      if (!ALLOWED_TAGS.has(tag)) return inner;
+      const attrs = [];
+      if (tag === 'FONT') {
+        const face = node.getAttribute('face');
+        const col = node.getAttribute('color');
+        const sz = node.getAttribute('size');
+        const styles = [];
+        if (face && /^[A-Za-z0-9\s\-,'"]+$/.test(face)) styles.push(`font-family:${face.replace(/["<>]/g, '')}`);
+        if (col && /^#[0-9a-fA-F]{3,8}$|^rgb\([\d,\s]+\)$|^[a-zA-Z]{3,20}$/.test(col)) styles.push(`color:${col}`);
+        const sizeMap = { '1': '0.78rem', '2': '0.86rem', '3': '0.95rem', '4': '1.08rem', '5': '1.22rem', '6': '1.45rem', '7': '1.7rem' };
+        if (sz && sizeMap[sz]) styles.push(`font-size:${sizeMap[sz]}`);
+        if (styles.length) attrs.push(`style="${esc(styles.join(';'))}"`);
+        return `<span${attrs.length ? ' ' + attrs.join(' ') : ''}>${inner}</span>`;
+      }
+      const styleRaw = node.getAttribute('style') || '';
+      if (styleRaw) {
+        const safeParts = styleRaw.split(';').map((p) => p.trim()).filter(Boolean).map((decl) => {
+          const idx = decl.indexOf(':');
+          if (idx === -1) return '';
+          const prop = decl.slice(0, idx).trim().toLowerCase();
+          const val = decl.slice(idx + 1).trim();
+          if (!ALLOWED_STYLES.has(prop)) return '';
+          if (/url\(|expression|javascript|@import|[<>]/i.test(val)) return '';
+          return `${prop}:${val}`;
+        }).filter(Boolean);
+        if (safeParts.length) attrs.push(`style="${esc(safeParts.join(';'))}"`);
+      }
+      const lower = tag.toLowerCase();
+      if (lower === 'br') return '<br>';
+      return `<${lower}${attrs.length ? ' ' + attrs.join(' ') : ''}>${inner}</${lower}>`;
+    };
+    return Array.from(doc.body.firstChild.childNodes).map(walk).join('');
+  }
+
+  function richHtml(val) {
+    return sanitizeRichHtml(val);
+  }
+
+  function richEditorHtml(name, initialValue, placeholder = 'Write rich description with custom fonts, bold, italic & underline...') {
+    const uid = `rte-${name.replace(/[^a-z0-9]/gi, '')}-${Math.random().toString(36).slice(2, 7)}`;
+    const fonts = getAllFonts();
+    return `
+      <div class="rte-wrap" data-rte-id="${uid}">
+        <div class="rte-toolbar">
+          <select class="rte-select" data-rte-font title="Font Family">
+            ${fonts.map((f) => `<option value="${esc(f)}" style="font-family:'${esc(f)}', sans-serif">${esc(f)}</option>`).join('')}
+          </select>
+          <button type="button" class="rte-btn" data-rte-add-font title="Add Custom Google Font">+ Font</button>
+          <select class="rte-select" style="max-width:86px" data-rte-size title="Text Size">
+            <option value="">Size</option>
+            <option value="2">Small</option>
+            <option value="3">Normal</option>
+            <option value="4">Large</option>
+            <option value="5">XL</option>
+          </select>
+          <button type="button" class="rte-btn" data-rte-cmd="bold" title="Bold (Ctrl+B)"><b>B</b></button>
+          <button type="button" class="rte-btn" data-rte-cmd="italic" title="Italic (Ctrl+I)"><i>I</i></button>
+          <button type="button" class="rte-btn" data-rte-cmd="underline" title="Underline (Ctrl+U)"><u>U</u></button>
+          <button type="button" class="rte-btn" data-rte-cmd="insertUnorderedList" title="Bullet List">&bull; List</button>
+          <button type="button" class="rte-color-dot" style="background:#D94E28" data-rte-preset-color="#D94E28" title="Saffron Coral"></button>
+          <button type="button" class="rte-color-dot" style="background:#C88A04" data-rte-preset-color="#C88A04" title="Royal Gold"></button>
+          <input type="color" class="rte-color-inp" data-rte-color value="#16181d" title="Text Color">
+          <button type="button" class="rte-btn" data-rte-cmd="removeFormat" title="Clear Formatting">Tx</button>
+        </div>
+        <div class="rte-surface" contenteditable="true" data-placeholder="${esc(placeholder)}">${richHtml(initialValue || '')}</div>
+        <input type="hidden" name="${esc(name)}" value="${esc(initialValue || '')}">
+      </div>`;
+  }
+
+  function wireRichEditors(container) {
+    $$('.rte-wrap', container).forEach((wrap) => {
+      const surface = $('.rte-surface', wrap);
+      const hidden = $('input[type="hidden"]', wrap);
+      const fontSel = $('[data-rte-font]', wrap);
+      const sizeSel = $('[data-rte-size]', wrap);
+      const colorInp = $('[data-rte-color]', wrap);
+      const addFontBtn = $('[data-rte-add-font]', wrap);
+
+      const sync = () => {
+        hidden.value = sanitizeRichHtml(surface.innerHTML);
+      };
+      sync();
+      surface.addEventListener('input', sync);
+      surface.addEventListener('blur', sync);
+
+      const applyExec = (cmd, val = null) => {
+        surface.focus();
+        document.execCommand('styleWithCSS', false, true);
+        document.execCommand(cmd, false, val);
+        sync();
+      };
+
+      $$('[data-rte-cmd]', wrap).forEach((btn) => {
+        btn.onmousedown = (e) => e.preventDefault();
+        btn.onclick = () => applyExec(btn.dataset.rteCmd);
+      });
+
+      fontSel.onchange = () => {
+        const f = fontSel.value;
+        surface.focus();
+        const sel = window.getSelection();
+        if (sel && sel.toString().length > 0) {
+          document.execCommand('styleWithCSS', false, true);
+          document.execCommand('fontName', false, f);
+        } else {
+          surface.style.fontFamily = `'${f}', 'Noto Sans Devanagari', sans-serif`;
+          document.execCommand('fontName', false, f);
+        }
+        sync();
+      };
+
+      sizeSel.onchange = () => {
+        if (!sizeSel.value) return;
+        applyExec('fontSize', sizeSel.value);
+        sizeSel.value = '';
+      };
+
+      colorInp.oninput = () => applyExec('foreColor', colorInp.value);
+      $$('[data-rte-preset-color]', wrap).forEach((btn) => {
+        btn.onmousedown = (e) => e.preventDefault();
+        btn.onclick = () => applyExec('foreColor', btn.dataset.rtePresetColor);
+      });
+
+      if (addFontBtn) {
+        addFontBtn.onclick = async () => {
+          const fname = prompt('Enter any Google Font name to add (e.g. Pacifico, Oswald, Kalam, Great Vibes, Amiri):');
+          if (!fname || !fname.trim()) return;
+          try {
+            const res = await api('/api/admin/fonts', {
+              method: 'POST',
+              body: JSON.stringify({ name: fname.trim() }),
+            });
+            state.customFonts = res.fonts || [];
+            loadGoogleFonts(state.customFonts);
+            const allF = getAllFonts();
+            $$('[data-rte-font]').forEach((sel) => {
+              sel.innerHTML = allF.map((f) => `<option value="${esc(f)}" style="font-family:'${esc(f)}', sans-serif">${esc(f)}</option>`).join('');
+            });
+            fontSel.value = fname.trim();
+            fontSel.onchange();
+            toast(`Added Google Font "${fname.trim()}" for all admins & visitors!`, 'success');
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        };
+      }
+    });
   }
 
   function toast(msg, type = 'info') {
@@ -310,6 +514,16 @@
       } catch {}
     });
 
+    es.addEventListener('fonts_updated', (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (Array.isArray(data.fonts)) {
+          state.customFonts = data.fonts;
+          loadGoogleFonts(state.customFonts);
+        }
+      } catch {}
+    });
+
     es.addEventListener('payments_updated', (ev) => {
       try {
         const data = JSON.parse(ev.data);
@@ -391,6 +605,7 @@
     saveCart();
 
     api('/api/page-config').then((res) => applyPageConfigs(res.pages)).catch(() => {});
+    api('/api/fonts').then((res) => { state.customFonts = res.fonts || []; loadGoogleFonts(state.customFonts); }).catch(() => {});
 
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
@@ -789,7 +1004,7 @@
           </div>
           <div class="card-body">
             <h3>${esc(p.name)}</h3>
-            <p class="muted" style="font-family:'${esc(p.desc_font || 'Plus Jakarta Sans')}', 'Noto Sans Devanagari', sans-serif">${esc(p.desc)}</p>
+            <div class="muted rich-copy" style="font-family:'${esc(p.desc_font || 'Plus Jakarta Sans')}', 'Noto Sans Devanagari', sans-serif">${richHtml(p.desc)}</div>
             <div class="tag-row">
               <span class="tag">${esc(p.guide_name)}</span>
               ${p.address ? `<span class="tag">${esc(p.address)}</span>` : ''}
@@ -861,7 +1076,7 @@
                 </div>
               </div>
             </div>
-            <p class="muted">${esc(c.bio)}</p>
+            <div class="muted rich-copy">${richHtml(c.bio)}</div>
             <div class="tag-row">${(c.specialties_list || []).map((s) => `<span class="tag accent">${esc(s)}</span>`).join('')}</div>
             <p class="muted" style="font-size:0.8rem">Languages: ${esc(c.languages)} · Radius: ${c.radius_km} km</p>
             <div class="card-actions">
@@ -1008,7 +1223,7 @@
               <h3 style="cursor:pointer" data-detail-prod="${p.id}">${esc(p.name)}</h3>
               <span class="rating-pill">&#9733; ${Number(p.rating_avg || 4.6).toFixed(1)}</span>
             </div>
-            <p class="muted" style="font-size:0.84rem">${esc(p.desc)}</p>
+            <div class="muted rich-copy" style="font-size:0.84rem">${richHtml(p.desc)}</div>
             <div class="variant-group">
               ${p.variants.map((vr) => `<button type="button" class="variant-pill ${vr.id === v.id ? 'active' : ''}" data-pick-variant="${p.id}|${esc(vr.id)}">${esc(vr.quality)}</button>`).join('')}
             </div>
@@ -1043,7 +1258,7 @@
     showModal(`
       <img src="${esc(p.image || '/assets/essentials.jpg')}" style="width:100%;height:220px;object-fit:cover;border-radius:14px;margin-bottom:14px">
       <h2>${esc(p.name)}</h2>
-      <p class="muted" style="margin:6px 0 12px">${esc(p.desc)}</p>
+      <div class="muted rich-copy" style="margin:6px 0 12px">${richHtml(p.desc)}</div>
       <div class="price-row" style="margin-bottom:12px"><span class="price-now">₹${v.price}</span>${v.mrp > v.price ? `<span class="price-mrp">₹${v.mrp}</span>` : ''}<span class="muted">${esc(v.quality)} · ${esc(v.label)}</span></div>
       ${highlights.length ? `<ul style="padding-left:18px;font-size:0.88rem;color:var(--ink-muted);margin-bottom:14px">${highlights.map((h) => `<li>${esc(h)}</li>`).join('')}</ul>` : ''}
       <div style="display:flex;gap:10px"><button class="btn btn-secondary" style="flex:1" id="pm-add">Add to Cart</button><button class="btn btn-primary" style="flex:1" id="pm-buy">Buy Now</button></div>
@@ -1307,8 +1522,8 @@
             <img class="avatar lg" src="${esc(a.photo || '/assets/admin_master.jpg')}" alt="${esc(a.name)}">
             <div><h3>${esc(a.name)}</h3><span class="tag ${a.role === 'master_admin' ? 'accent' : 'green'}" style="margin-top:4px">${esc(a.role_title || a.role)}</span></div>
           </div>
-          <p class="muted">${esc(a.bio)}</p>
-          <p style="font-size:0.84rem"><strong>Responsibilities:</strong> ${esc(a.responsibilities)}</p>
+          <div class="muted rich-copy">${richHtml(a.bio)}</div>
+          <div style="font-size:0.84rem" class="rich-copy"><strong>Responsibilities:</strong> ${richHtml(a.responsibilities)}</div>
         </div>
       </article>
     `).join('');
@@ -1577,8 +1792,8 @@
                   </div>
                 </div>
                 <p><strong>Role:</strong> ${esc(a.role_title)}</p>
-                <p class="muted">${esc(a.bio)}</p>
-                <p style="font-size:0.84rem"><strong>Duties:</strong> ${esc(a.responsibilities)}</p>
+                <div class="muted rich-copy">${richHtml(a.bio)}</div>
+                <div style="font-size:0.84rem" class="rich-copy"><strong>Duties:</strong> ${richHtml(a.responsibilities)}</div>
                 <div class="tag-row">${(a.permissions || []).map((p) => `<span class="tag">${esc(p)}</span>`).join('')}</div>
                 <p class="muted" style="font-size:0.78rem">${esc(a.email || '')} ${a.phone ? '· ' + esc(a.phone) : ''}</p>
                 <div class="card-actions">
@@ -2015,8 +2230,8 @@
         <label>Role Title <input name="role_title" value="${esc(a.role_title)}" required></label>
         <label>Email <input name="email" type="email" value="${esc(a.email || '')}" required></label>
         <label>Phone <input name="phone" value="${esc(a.phone || '')}"></label>
-        <label class="full">About / Bio <textarea name="bio">${esc(a.bio)}</textarea></label>
-        <label class="full">Actual Work / Duties <textarea name="responsibilities">${esc(a.responsibilities)}</textarea></label>
+        <div class="full"><label>About / Bio (Rich Text · 15+ Fonts · B / I / U)</label>${richEditorHtml('bio', a.bio, 'Write bio with custom fonts, bold, italic & underline...')}</div>
+        <div class="full"><label>Actual Work / Duties (Rich Text)</label>${richEditorHtml('responsibilities', a.responsibilities, 'List work duties with bold, bullets & color highlights...')}</div>
         ${a.role !== 'master_admin' ? `
           <div class="full">
             <strong style="font-size:0.84rem;display:block;margin-bottom:6px">Allowed Permissions (add or remove anytime)</strong>
@@ -2031,6 +2246,7 @@
       </form>
     `);
     wireImageUpload('#adm-photo-file', '#adm-photo-url', '#adm-preview');
+    wireRichEditors($('#admin-edit-form'));
     $('#admin-edit-form').onsubmit = async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
@@ -2065,13 +2281,14 @@
         <label>Product Name <input name="name" value="${esc(p.name)}" required></label>
         <label>Faith <select name="religion">${['hindu', 'muslim', 'sikh', 'christian'].map((f) => `<option value="${f}" ${p.religion === f ? 'selected' : ''}>${f}</option>`).join('')}</select></label>
         <label class="full">Category <input name="category" value="${esc(p.category)}"></label>
-        <label class="full">Description <textarea name="desc">${esc(p.desc)}</textarea></label>
+        <div class="full"><label>Description (Rich Text · 15+ Fonts · B / I / U)</label>${richEditorHtml('desc', p.desc, 'Describe product quality, items included & usage...')}</div>
         <label class="full">Highlights ( | separated) <input name="highlights" value="${esc(p.highlights)}"></label>
         <div class="full"><div style="display:flex;justify-content:space-between;margin-bottom:6px"><strong>Quality Variants</strong><button type="button" class="btn btn-secondary btn-sm" id="btn-add-variant">+ Add Quality</button></div><div id="variant-rows"></div></div>
         <button type="submit" class="btn btn-primary full">${isEdit ? 'Save Product' : 'Publish Product'}</button>
       </form>
     `);
     wireImageUpload('#prd-photo-file', '#prd-photo-url', '#prd-preview');
+    wireRichEditors($('#prod-edit-form'));
     const renderRows = () => {
       $('#variant-rows').innerHTML = variants.map((v, i) => `
         <div class="variant-editor-row">
@@ -2121,11 +2338,12 @@
         <label class="full">Specialties <input name="specialties" value="${esc(c.specialties)}"></label>
         <label>Languages <input name="languages" value="${esc(c.languages)}"></label>
         <label>Radius (km) <input type="number" name="radius_km" value="${c.radius_km}"></label>
-        <label class="full">Bio <textarea name="bio">${esc(c.bio)}</textarea></label>
+        <div class="full"><label>Bio (Rich Text · 15+ Fonts · B / I / U)</label>${richEditorHtml('bio', c.bio, 'Share experience, traditions & ceremony style...')}</div>
         <button type="submit" class="btn btn-primary full">Save Profile</button>
       </form>
     `);
     wireImageUpload('#clg-photo-file', '#clg-photo-url', '#clg-preview');
+    wireRichEditors($('#clergy-edit-form'));
     $('#clg-religion').onchange = (e) => {
       const val = e.target.value;
       const tInput = $('#clg-title');
@@ -2146,7 +2364,7 @@
 
   function openPlaceEditor(existing) {
     const isEdit = Boolean(existing);
-    const fonts = ['Plus Jakarta Sans', 'Fraunces', 'Playfair Display', 'Lora', 'Poppins', 'Cinzel', 'Noto Sans Devanagari'];
+    const fonts = getAllFonts();
     const defaultImgs = { hindu: '/assets/temple.jpg', muslim: '/assets/mosque.jpg', sikh: '/assets/gurudwara.jpg', christian: '/assets/church.jpg' };
     const p = existing || { religion: state.faith, name: '', address: '', desc: '', desc_font: 'Plus Jakarta Sans', event_name: 'Sandhya Aarti', event_time: '18:30', guide_name: '', lat: 28.55, lng: 77.20, image: defaultImgs[state.faith] || '/assets/temple.jpg' };
     showModal(`
@@ -2161,20 +2379,24 @@
         <label>Lng <input type="number" step="0.0001" name="lng" value="${p.lng}"></label>
         <label class="full">Address <input name="address" value="${esc(p.address)}"></label>
         <label class="full">Guide <input name="guide_name" value="${esc(p.guide_name)}"></label>
-        <label class="full">Description Font Style
+        <label class="full">Default Description Font Style
           <select name="desc_font" id="plc-font">
-            ${fonts.map((f) => `<option value="${f}" ${(p.desc_font || 'Plus Jakarta Sans') === f ? 'selected' : ''} style="font-family:'${f}', sans-serif">${f}</option>`).join('')}
+            ${fonts.map((f) => `<option value="${esc(f)}" ${(p.desc_font || 'Plus Jakarta Sans') === f ? 'selected' : ''} style="font-family:'${esc(f)}', sans-serif">${esc(f)}</option>`).join('')}
           </select>
         </label>
-        <label class="full">Description (live font preview below)
-          <textarea name="desc" id="plc-desc" style="font-family:'${esc(p.desc_font || 'Plus Jakarta Sans')}', 'Noto Sans Devanagari', sans-serif">${esc(p.desc)}</textarea>
-        </label>
+        <div class="full">
+          <label>Description (Rich Text · 15+ Fonts · B / I / U · + Add Font)</label>
+          ${richEditorHtml('desc', p.desc, 'Write temple/mosque/gurudwara/church history, timings & highlights...')}
+        </div>
         <button type="submit" class="btn btn-primary full">Save Place</button>
       </form>
     `);
     wireImageUpload('#plc-photo-file', '#plc-photo-url', '#plc-preview');
+    wireRichEditors($('#place-edit-form'));
+    const plcSurf = $('#place-edit-form .rte-surface');
+    if (plcSurf) plcSurf.style.fontFamily = `'${p.desc_font || 'Plus Jakarta Sans'}', 'Noto Sans Devanagari', sans-serif`;
     $('#plc-font').onchange = (e) => {
-      $('#plc-desc').style.fontFamily = `'${e.target.value}', 'Noto Sans Devanagari', sans-serif`;
+      if (plcSurf) plcSurf.style.fontFamily = `'${e.target.value}', 'Noto Sans Devanagari', sans-serif`;
     };
     $('#plc-religion').onchange = (e) => {
       if (!isEdit && defaultImgs[e.target.value]) {
