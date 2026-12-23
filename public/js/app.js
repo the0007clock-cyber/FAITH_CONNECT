@@ -607,21 +607,47 @@
     api('/api/page-config').then((res) => applyPageConfigs(res.pages)).catch(() => {});
     api('/api/fonts').then((res) => { state.customFonts = res.fonts || []; loadGoogleFonts(state.customFonts); }).catch(() => {});
 
-    if (navigator.geolocation) {
+    async function resolveLiveLocation(notify = false) {
+      if (!navigator.geolocation) {
+        $('#location-pill').textContent = state.location.label;
+        if (notify) toast('GPS not available on this device — using default city.', 'info');
+        return;
+      }
+      $('#location-pill').textContent = 'Locating...';
       navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          state.location = { lat: pos.coords.latitude, lng: pos.coords.longitude, label: 'Your GPS location' };
-          $('#location-pill').textContent = state.location.label;
-          if (state.map) state.map.setView([state.location.lat, state.location.lng], 13);
+        async (pos) => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          let label = `Lat ${lat.toFixed(2)}, Lng ${lng.toFixed(2)}`;
+          try {
+            const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=14`);
+            if (r.ok) {
+              const j = await r.json();
+              const a = j.address || {};
+              const area = a.suburb || a.neighbourhood || a.town || a.village || a.city_district || '';
+              const city = a.city || a.state_district || a.state || '';
+              label = [area, city].filter(Boolean).join(', ') || label;
+            }
+          } catch {}
+          state.location = { lat, lng, label };
+          $('#location-pill').textContent = label;
+          if ($('#drawer-location-text')) $('#drawer-location-text').textContent = label;
+          if (state.map) state.map.flyTo([lat, lng], 13, { duration: 0.8 });
           if (state.user && state.user.religion) {
             renderPlaces();
             renderClergy();
           }
+          if (notify) toast(`Location updated: ${label}`, 'success');
         },
-        () => { $('#location-pill').textContent = state.location.label; }
+        () => {
+          $('#location-pill').textContent = state.location.label;
+          if ($('#drawer-location-text')) $('#drawer-location-text').textContent = state.location.label;
+          if (notify) toast('Allow browser location access to see your live area.', 'info');
+        }
       );
     }
-    $('#location-pill').textContent = state.location.label;
+    window.__fcLocate = resolveLiveLocation;
+    resolveLiveLocation(false);
 
     connectPublicStream();
 
@@ -751,7 +777,8 @@
     $('#app-shell').classList.remove('hidden');
 
     const isAdmin = ['master_admin', 'sub_admin'].includes(user.role);
-    $('#nav-admin').classList.toggle('hidden', !isAdmin);
+    $('#drawer-admin-link')?.classList.toggle('hidden', !isAdmin);
+    $('#nav-admin')?.classList.toggle('hidden', !isAdmin);
     $('#header-user-name').textContent = user.name;
 
     applyFaithTheme();
@@ -972,10 +999,66 @@
   // ============================================================
   // PLACES & MAP
   // ============================================================
+  const MAP_TILES = {
+    voyager: {
+      url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+      attr: '&copy; OpenStreetMap &copy; CARTO',
+    },
+    positron: {
+      url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+      attr: '&copy; OpenStreetMap &copy; CARTO',
+    },
+    dark: {
+      url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+      attr: '&copy; OpenStreetMap &copy; CARTO',
+    },
+  };
+
+  function setMapStyle(styleKey) {
+    const key = MAP_TILES[styleKey] ? styleKey : 'voyager';
+    localStorage.setItem('fc_map_style', key);
+    $$('[data-map-style]').forEach((b) => b.classList.toggle('active', b.dataset.mapStyle === key));
+    if (!state.map || !window.L) return;
+    if (state.tileLayer) state.map.removeLayer(state.tileLayer);
+    const cfg = MAP_TILES[key];
+    state.tileLayer = L.tileLayer(cfg.url, {
+      attribution: cfg.attr,
+      subdomains: 'abcd',
+      maxZoom: 20,
+      minZoom: 2,
+    }).addTo(state.map);
+  }
+
   function ensureMap() {
     if (!state.map && window.L) {
-      state.map = L.map('map').setView([state.location.lat, state.location.lng], 13);
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap' }).addTo(state.map);
+      state.map = L.map('map', { zoomControl: true, worldCopyJump: true, minZoom: 2 }).setView([state.location.lat, state.location.lng], 13);
+      setMapStyle(localStorage.getItem('fc_map_style') || 'voyager');
+
+      $$('[data-map-style]').forEach((btn) => {
+        btn.onclick = () => setMapStyle(btn.dataset.mapStyle);
+      });
+      const locBtn = $('#btn-map-locate');
+      if (locBtn) {
+        locBtn.onclick = () => {
+          if (navigator.geolocation) {
+            navigator.geolocation.getCurrentPosition(
+              (pos) => {
+                state.location = { lat: pos.coords.latitude, lng: pos.coords.longitude, label: 'Your GPS location' };
+                $('#location-pill').textContent = state.location.label;
+                state.map.flyTo([state.location.lat, state.location.lng], 14, { duration: 0.9 });
+                renderPlaces();
+                toast('Centered on your live location!', 'success');
+              },
+              () => {
+                state.map.flyTo([state.location.lat, state.location.lng], 13, { duration: 0.8 });
+                toast('Location access blocked — showing default city center.');
+              }
+            );
+          } else {
+            state.map.flyTo([state.location.lat, state.location.lng], 13, { duration: 0.8 });
+          }
+        };
+      }
     }
   }
 
@@ -985,16 +1068,23 @@
     if (state.map) {
       state.markers.forEach((m) => state.map.removeLayer(m));
       state.markers = [];
+      const userIcon = L.divIcon({ className: 'fc-map-pin-wrap', html: '<div class="fc-user-dot"></div>', iconSize: [16, 16], iconAnchor: [8, 8] });
+      state.markers.push(L.marker([state.location.lat, state.location.lng], { icon: userIcon }).addTo(state.map).bindPopup(`<strong>Your Location</strong><br>${esc(state.location.label)}`));
     }
     const grid = $('#places-grid');
     if (!state.data.places.length) {
       grid.innerHTML = '<div class="panel-card"><p class="muted">No verified spaces added yet.</p></div>';
       return;
     }
+    const pinIcon = window.L ? L.divIcon({ className: 'fc-map-pin-wrap', html: '<div class="fc-map-pin"></div>', iconSize: [24, 28], iconAnchor: [12, 26], popupAnchor: [0, -24] }) : null;
     grid.innerHTML = state.data.places.map((p) => {
       const dist = haversineKm(state.location.lat, state.location.lng, p.lat, p.lng);
       if (state.map) {
-        state.markers.push(L.marker([p.lat, p.lng]).addTo(state.map).bindPopup(`<strong>${esc(p.name)}</strong><br>${esc(p.event_name)} · ${esc(p.event_time)}`));
+        state.markers.push(
+          L.marker([p.lat, p.lng], pinIcon ? { icon: pinIcon } : undefined)
+            .addTo(state.map)
+            .bindPopup(`<strong>${esc(p.name)}</strong><br>${esc(p.event_name)} · ${esc(p.event_time)}<br><small>${dist.toFixed(1)} km away</small>`)
+        );
       }
       return `
         <article class="card">
@@ -2927,7 +3017,21 @@
       };
     });
 
-    // Header actions (EN -> HI -> UR cycle + top-right Theme button)
+    // Header actions (EN -> HI -> UR cycle + top-right Theme button + top-left Menu drawer)
+    const openSideMenu = () => $('#side-nav-drawer')?.classList.remove('hidden');
+    const closeSideMenu = () => $('#side-nav-drawer')?.classList.add('hidden');
+    if ($('#btn-side-menu')) $('#btn-side-menu').onclick = openSideMenu;
+    $$('[data-close-side-menu]').forEach((el) => (el.onclick = closeSideMenu));
+    $$('[data-drawer-tab]').forEach((btn) => (btn.onclick = () => {
+      closeSideMenu();
+      switchTab(btn.dataset.drawerTab);
+    }));
+    if ($('#drawer-locate-btn')) $('#drawer-locate-btn').onclick = () => { closeSideMenu(); window.__fcLocate?.(true); };
+    if ($('#drawer-faith-btn')) $('#drawer-faith-btn').onclick = () => { closeSideMenu(); showReligionScreen(); };
+    if ($('#drawer-theme-btn')) $('#drawer-theme-btn').onclick = () => { closeSideMenu(); openThemeStudio(); };
+    if ($('#drawer-logout-btn')) $('#drawer-logout-btn').onclick = () => { closeSideMenu(); $('#btn-logout')?.click(); };
+    if ($('#location-pill')) $('#location-pill').onclick = () => window.__fcLocate?.(true);
+
     $$('.nav-btn').forEach((btn) => (btn.onclick = () => switchTab(btn.dataset.tab)));
     $('#nav-brand-link').onclick = (e) => { e.preventDefault(); switchTab('places'); };
     $('#btn-switch-faith').onclick = () => showReligionScreen();

@@ -145,7 +145,7 @@
     <div class="utility-bar">
       <span id="utility-faith-label">FaithConnect · Pooja Seva</span>
       <div class="utility-actions">
-        <span id="location-pill">Locating...</span>
+        <button type="button" class="link-pill" id="location-pill" title="Click to detect my live location">Locating...</button>
         <button type="button" class="link-pill" id="btn-prayer-alerts" data-feature="feature_notifications">Alerts: Off</button>
         <button type="button" class="link-pill" id="btn-lang-toggle" aria-label="Toggle language">EN · हिं · اردو</button>
         <button type="button" class="link-pill" id="btn-switch-faith">Switch Faith</button>
@@ -155,6 +155,7 @@
 
     <header class="main-header">
       <div class="header-inner">
+        <button type="button" class="menu-icon-btn" id="btn-side-menu" aria-label="Open menu" title="Menu">&#9776;</button>
         <a href="#places" class="brand-lockup" id="nav-brand-link">
           <span class="brand-mark">FC</span>
           <div>
@@ -169,9 +170,6 @@
           <button class="nav-btn" data-tab="store" id="nav-store" data-feature="feature_store">Pooja Samagri</button>
           <button class="nav-btn" data-tab="services" id="nav-services">Packages</button>
           <button class="nav-btn" data-tab="community" id="nav-community" data-feature="feature_community">Community</button>
-          <button class="nav-btn" data-tab="account" id="nav-account">My Orders</button>
-          <button class="nav-btn" data-tab="team" id="nav-team">Team</button>
-          <button class="nav-btn admin-nav-btn hidden" data-tab="admin" id="nav-admin">Admin</button>
         </nav>
 
         <div class="header-right">
@@ -186,6 +184,40 @@
         </div>
       </div>
     </header>
+
+    <!-- SLIDE-OUT LEFT NAVIGATION DRAWER (Menu Button) -->
+    <div id="side-nav-drawer" class="drawer side-drawer hidden" aria-hidden="true">
+      <div class="drawer-backdrop" data-close-side-menu></div>
+      <aside class="drawer-panel side-drawer-panel" aria-label="Main Menu">
+        <div class="drawer-head">
+          <div class="brand-lockup">
+            <span class="brand-mark">FC</span>
+            <div>
+              <strong>FaithConnect</strong>
+              <small id="drawer-location-text">Tap location to detect</small>
+            </div>
+          </div>
+          <button class="close-btn" data-close-side-menu>&times;</button>
+        </div>
+        <div class="drawer-body side-drawer-links">
+          <div class="admin-nav-label">Menu</div>
+          <button type="button" class="side-link" data-drawer-tab="places">Home · Closest Spaces</button>
+          <button type="button" class="side-link" data-drawer-tab="clergy">Pandit Ji / Clergy</button>
+          <button type="button" class="side-link" data-drawer-tab="store" data-feature="feature_store">Pooja Samagri Store</button>
+          <button type="button" class="side-link" data-drawer-tab="services">Ceremony Packages</button>
+          <button type="button" class="side-link" data-drawer-tab="community" data-feature="feature_community">Community Feed</button>
+          <button type="button" class="side-link" data-drawer-tab="account">My Bookings & Orders</button>
+          <button type="button" class="side-link" data-drawer-tab="team">Leadership Team</button>
+          <button type="button" class="side-link admin-only-link hidden" id="drawer-admin-link" data-drawer-tab="admin">Admin Control Center</button>
+
+          <div class="admin-nav-label" style="margin-top:14px">Quick Controls</div>
+          <button type="button" class="side-link" id="drawer-locate-btn">Detect My Live Location</button>
+          <button type="button" class="side-link" id="drawer-faith-btn">Switch Faith</button>
+          <button type="button" class="side-link" id="drawer-theme-btn">Theme & Colors</button>
+          <button type="button" class="side-link" id="drawer-logout-btn" style="color:var(--danger)">Logout</button>
+        </div>
+      </aside>
+    </div>
 
     <main class="page-container">
       <!-- CLOSEST TEMPLES / PLACES -->
@@ -207,7 +239,15 @@
             </div>
           </div>
         </div>
-        <div class="map-card"><div id="map"></div></div>
+        <div class="map-card">
+          <div class="map-controls" aria-label="Map style controls">
+            <button type="button" class="map-chip active" data-map-style="voyager">Modern</button>
+            <button type="button" class="map-chip" data-map-style="positron">Minimal</button>
+            <button type="button" class="map-chip" data-map-style="dark">Dark</button>
+            <button type="button" class="map-chip map-locate-btn" id="btn-map-locate" title="Center on my location">My Location</button>
+          </div>
+          <div id="map"></div>
+        </div>
         <div class="cards-grid" id="places-grid"></div>
       </section>
 
