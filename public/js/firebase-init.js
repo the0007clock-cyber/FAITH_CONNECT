@@ -36,6 +36,21 @@ analyticsSupported()
   .then((ok) => { if (ok) analytics = getAnalytics(app); })
   .catch(() => {});
 
+function friendlyAuthError(err, fallback = 'Authentication failed.') {
+  const code = err?.code || '';
+  if (code === 'auth/operation-not-allowed') {
+    return 'Email/Password sign-in is disabled in Firebase Console (faithconnect-8cb01). Please enable it under Authentication → Sign-in method → Email/Password → Save. (Existing users can use Password Login.)';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return 'This website domain is not authorized in Firebase Console. Add it under Authentication → Settings → Authorized domains.';
+  }
+  if (code === 'auth/weak-password') return 'Password must be at least 6 characters long.';
+  if (code === 'auth/invalid-email') return 'Please enter a valid email address.';
+  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') return 'Incorrect email or password.';
+  if (code === 'auth/too-many-requests') return 'Too many attempts. Please wait a minute and try again.';
+  return err?.message || fallback;
+}
+
 async function registerAndSendEmail(email, password) {
   try {
     const cred = await createUserWithEmailAndPassword(auth, email, password);
@@ -59,10 +74,10 @@ async function registerAndSendEmail(email, password) {
           alreadyExists: true,
         };
       } catch (inner) {
-        return { ok: false, code: inner?.code || err.code, message: inner?.message || err.message };
+        return { ok: false, code: inner?.code || err.code, message: friendlyAuthError(inner, err.message) };
       }
     }
-    return { ok: false, code: err?.code || 'unknown', message: err?.message || 'Could not send verification email.' };
+    return { ok: false, code: err?.code || 'unknown', message: friendlyAuthError(err, 'Could not send verification email.') };
   }
 }
 
@@ -88,7 +103,7 @@ async function signInFirebase(email, password) {
     const idToken = await cred.user.getIdToken(true);
     return { ok: true, emailVerified: Boolean(cred.user.emailVerified), uid: cred.user.uid, idToken };
   } catch (err) {
-    return { ok: false, code: err?.code || 'unknown', message: err?.message || 'Firebase sign-in failed.' };
+    return { ok: false, code: err?.code || 'unknown', message: friendlyAuthError(err, 'Firebase sign-in failed.') };
   }
 }
 
@@ -101,7 +116,7 @@ async function trySendPasswordReset(email) {
     await sendPasswordResetEmail(auth, email);
     return { ok: true, emailSent: true };
   } catch (err) {
-    return { ok: false, code: err?.code || 'unknown', message: err?.message || 'Firebase reset failed' };
+    return { ok: false, code: err?.code || 'unknown', message: friendlyAuthError(err, 'Firebase reset failed.') };
   }
 }
 
