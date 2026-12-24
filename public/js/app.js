@@ -1251,25 +1251,33 @@
   // PLACES & MAP
   // ============================================================
   const MAP_TILES = {
-    voyager: {
-      url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-      attr: '&copy; OpenStreetMap &copy; CARTO',
-      subdomains: 'abcd',
+    modern: {
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+      attr: 'Tiles &copy; Esri &mdash; Source: Esri, HERE, Garmin, OpenStreetMap',
+      subdomains: '',
     },
     street: {
-      url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-      attr: '&copy; OpenStreetMap',
+      url: 'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
+      attr: '&copy; OpenStreetMap contributors, HOT',
       subdomains: 'abc',
     },
-    positron: {
-      url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
-      attr: '&copy; OpenStreetMap &copy; CARTO',
-      subdomains: 'abcd',
+    satellite: {
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      overlay: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+      attr: 'Tiles &copy; Esri &mdash; World Imagery',
+      subdomains: '',
+    },
+    minimal: {
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+      overlay: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+      attr: 'Tiles &copy; Esri &mdash; Light Gray Canvas',
+      subdomains: '',
     },
     dark: {
-      url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-      attr: '&copy; OpenStreetMap &copy; CARTO',
-      subdomains: 'abcd',
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+      overlay: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+      attr: 'Tiles &copy; Esri &mdash; Dark Gray Canvas',
+      subdomains: '',
     },
   };
 
@@ -1278,25 +1286,26 @@
   }
 
   function setMapStyle(styleKey) {
-    const key = MAP_TILES[styleKey] ? styleKey : 'voyager';
+    const key = MAP_TILES[styleKey] ? styleKey : 'modern';
     localStorage.setItem('fc_map_style', key);
     $$('[data-map-style]').forEach((b) => b.classList.toggle('active', b.dataset.mapStyle === key));
     if (!state.map || !window.L) return;
-    if (state.tileLayer) state.map.removeLayer(state.tileLayer);
+    if (state.tileLayer) { state.map.removeLayer(state.tileLayer); state.tileLayer = null; }
+    if (state.tileOverlay) { state.map.removeLayer(state.tileOverlay); state.tileOverlay = null; }
     const cfg = MAP_TILES[key];
-    state.tileLayer = L.tileLayer(cfg.url, {
-      attribution: cfg.attr,
-      subdomains: cfg.subdomains || 'abc',
-      maxZoom: 19,
-      minZoom: 2,
-    }).addTo(state.map);
+    const opts = { attribution: cfg.attr, maxZoom: key === 'minimal' || key === 'dark' ? 16 : 19, minZoom: 2 };
+    if (cfg.subdomains) opts.subdomains = cfg.subdomains;
+    state.tileLayer = L.tileLayer(cfg.url, opts).addTo(state.map);
+    if (cfg.overlay) {
+      state.tileOverlay = L.tileLayer(cfg.overlay, { maxZoom: opts.maxZoom, minZoom: 2 }).addTo(state.map);
+    }
   }
 
   function ensureMap() {
     if (!state.map && window.L) {
       state.map = L.map('map', { zoomControl: false, worldCopyJump: true, minZoom: 2 }).setView([state.location.lat, state.location.lng], 13);
       L.control.zoom({ position: 'bottomright' }).addTo(state.map);
-      setMapStyle(localStorage.getItem('fc_map_style') || 'voyager');
+      setMapStyle(localStorage.getItem('fc_map_style') || 'modern');
 
       $$('[data-map-style]').forEach((btn) => {
         btn.onclick = () => setMapStyle(btn.dataset.mapStyle);
