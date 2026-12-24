@@ -2028,13 +2028,7 @@
     if (state.activeAdminTab === 'overview') {
       const s = state.adminCache.overview || {};
       const rc = state.adminCache.religion_counts || {};
-      const dbs = state.adminCache.db_status || {};
-      const dbOk = dbs.active && dbs.mode === 'turso_cloud';
       root.innerHTML = `
-        <div class="${dbOk ? 'app-announcement tone-emerald' : 'lock-note'}" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:16px">
-          <span><strong>Database Persistence:</strong> ${dbOk ? 'Turso Cloud SQLite CONNECTED — data survives restarts & redeploys.' : 'Local SQLite (ephemeral on Render free tier). Add TURSO_DATABASE_URL & TURSO_AUTH_TOKEN on Render for permanent storage.'}</span>
-          <span class="tag ${dbOk ? 'green' : 'accent'}">${dbOk ? `Synced writes: ${dbs.synced_writes || 0}` : 'Local Mode'}</span>
-        </div>
         <div class="stats-row">
           <div class="stat-tile"><strong>${s.customers || 0}</strong><span>Live Customers</span></div>
           <div class="stat-tile"><strong>${s.places || 0}</strong><span>Sacred Places</span></div>
@@ -2054,15 +2048,6 @@
             <span class="tag">Christian: ${rc.christian || 0}</span>
             <span class="tag red">Pending Faith: ${rc.pending || 0}</span>
           </div>
-        </div>
-        <div class="panel-card" style="margin-top:16px">
-          <h2>Firebase Connection</h2>
-          <div class="tag-row" style="margin-top:8px">
-            <span class="tag ${window.FaithFirebase?.ready ? 'green' : 'red'}">${window.FaithFirebase?.ready ? 'SDK Initialized' : 'Loading...'}</span>
-            <span class="tag">Project: <code>faithconnect-8cb01</code></span>
-            <span class="tag">Analytics: <code>G-CFP9KZD8QB</code></span>
-          </div>
-          <p class="muted" style="margin-top:8px;font-size:0.84rem">Web SDK is connected for Analytics, Auth verification/reset emails, and Firestore customer mirroring. Enable <strong>Email/Password Auth</strong>, <strong>Authorized Domains</strong>, and <strong>Firestore Database + Security Rules</strong> inside the Firebase Console to activate live email delivery and cloud sync.</p>
         </div>
       `;
       return;
