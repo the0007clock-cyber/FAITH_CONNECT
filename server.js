@@ -539,7 +539,14 @@ app.post('/api/auth/firebase-login', async (req, res) => {
   }
   if (userRow.status !== 'active') return res.status(403).json({ error: 'This account has been suspended.' });
   const token = issueSession(res, userRow);
-  res.json({ user: sanitizeUser(userRow), token });
+  logAudit({
+    actor: sanitizeUser(userRow),
+    action: 'LOGIN_SESSION',
+    targetType: 'session',
+    targetId: userRow.id,
+    details: `${userRow.name} (${userRow.role}) logged in at ${formatISTServer()}.`,
+  });
+  res.json({ user: sanitizeUser(userRow), token, server_time_ist: formatISTServer() });
 });
 
 // Step 2: Legacy/optional backend verify token endpoint
@@ -758,7 +765,6 @@ app.get('/api/auth/me', (req, res) => {
     session_started_at: payload?.login_at || null,
     server_time_ist: formatISTServer(),
   });
-});
 });
 
 app.patch('/api/auth/religion', requireAuth, (req, res) => {
