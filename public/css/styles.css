@@ -1938,7 +1938,224 @@ html[dir="rtl"] .side-link { text-align: right; }
   background: var(--accent);
 }
 
+/* ============================================================
+   PHONE / MOBILE APP POLISH (Android & iPhone 320px–768px)
+   ============================================================ */
+html, body {
+  overflow-x: hidden;
+  max-width: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+.screen-overlay { min-height: 100dvh; }
+.drawer-panel { height: 100dvh; }
+.modal-box { max-height: 90dvh; }
 
+@media (max-width: 768px) {
+  /* Prevent iOS Safari auto-zoom on input tap */
+  input, select, textarea { font-size: 16px !important; }
 
+  /* Compact single-row scrollable utility bar */
+  .utility-bar {
+    padding: 6px 10px;
+    gap: 6px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .utility-bar::-webkit-scrollbar { display: none; }
+  #utility-faith-label { display: none; }
+  .utility-actions {
+    flex-wrap: nowrap;
+    gap: 6px;
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .link-pill {
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 4px 10px;
+    font-size: 0.72rem;
+  }
 
+  /* Native 2-row sticky mobile header (zero cramped overlap!) */
+  .header-inner {
+    padding: 9px 12px 8px;
+    gap: 8px 10px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .menu-icon-btn { width: 38px; height: 38px; }
+  .brand-lockup { gap: 8px; min-width: 0; }
+  .brand-lockup strong { font-size: 1rem; line-height: 1.1; }
+  .brand-lockup small { font-size: 0.7rem; }
+  .brand-mark { width: 34px; height: 34px; font-size: 0.84rem; border-radius: 10px; }
 
+  .header-right {
+    margin-left: auto;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  html[dir="rtl"] .header-right { margin-left: 0; margin-right: auto; }
+  .icon-btn { padding: 6px 10px; font-size: 0.78rem; gap: 5px; }
+  .user-pill {
+    max-width: 96px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 6px 9px;
+    font-size: 0.76rem;
+  }
+  /* Hide verbose Logout button on small phones (already inside top-left Menu drawer!) */
+  #btn-logout { display: none; }
+
+  /* Full-width smooth swipeable 3D nav pill bar on Row 2 */
+  .main-nav {
+    order: 3;
+    flex: 1 0 100%;
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 7px;
+    padding: 4px 0 6px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .main-nav::-webkit-scrollbar { display: none; }
+  .nav-btn {
+    padding: 7px 13px;
+    font-size: 0.81rem;
+    flex-shrink: 0;
+  }
+
+  /* Compact Login / Auth Screen so form is visible right away on phone */
+  .screen-overlay { padding: 10px; align-items: flex-start; }
+  .auth-shell { border-radius: 20px; margin: 4px 0 20px; }
+  .auth-visual { padding: 18px 16px; gap: 12px; }
+  .auth-visual h1 { font-size: 1.25rem; line-height: 1.28; }
+  .auth-sub { font-size: 0.82rem; line-height: 1.4; }
+  .auth-mosaic { grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .auth-mosaic img { height: 56px; border-radius: 9px; }
+  .auth-panel { padding: 18px 16px 22px; gap: 14px; }
+  .auth-tabs { padding: 3px; gap: 3px; }
+  .auth-tab {
+    font-size: 0.74rem;
+    padding: 8px 4px;
+    white-space: nowrap;
+  }
+  .auth-form h2 { font-size: 1.28rem; }
+
+  /* Religion onboarding cards compact & sharp on phone */
+  .religion-shell { padding: 14px 4px 28px; }
+  .religion-shell h1 { font-size: 1.4rem; }
+  .faith-grid { grid-template-columns: 1fr; gap: 12px; }
+  .faith-card img { height: 140px; }
+
+  /* Page container & section headers */
+  .page-container { padding: 14px 12px max(48px, env(safe-area-inset-bottom)); }
+  .section-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .section-head h1 { font-size: 1.38rem; }
+  .section-hero { padding: 16px; gap: 12px; border-radius: 18px; }
+  .section-hero h1 { font-size: 1.38rem; }
+  .search-with-mic { width: 100%; flex-wrap: nowrap; }
+  .search-with-mic .search-input { flex: 1; min-width: 0; }
+  .search-with-mic #btn-new-post { white-space: nowrap; padding: 9px 11px; }
+
+  /* Single-column full-width cards (never cramped on 320px–390px phones) */
+  .cards-grid,
+  .store-grid,
+  .clergy-grid,
+  .team-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .card-media img { height: 180px; }
+
+  /* Scrollable filter & GPS radius chips */
+  .filter-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .filter-bar::-webkit-scrollbar { display: none; }
+  .filter-chip { white-space: nowrap; flex-shrink: 0; }
+
+  /* Unobstructed mobile Map toolbar sitting cleanly ABOVE the map (no collision with + / - zoom!) */
+  .map-controls {
+    position: static;
+    border-radius: 0;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    box-shadow: none;
+    background: var(--surface);
+    padding: 8px 10px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .map-controls::-webkit-scrollbar { display: none; }
+  .map-chip { white-space: nowrap; flex-shrink: 0; padding: 6px 12px; border: 1px solid var(--line); }
+  #map { height: 310px; }
+
+  /* Home Hero & Auto-moving slider */
+  .home-hero { padding: 18px 16px; border-radius: 18px; gap: 14px; }
+  .home-hero h1 { font-size: 1.42rem; }
+  .home-hero p { font-size: 0.88rem; }
+  .home-quick-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .home-quick-card { padding: 14px 12px; }
+  .home-quick-card strong { font-size: 0.9rem; }
+  .gps-slide { height: 195px; }
+  .panel-card { padding: 15px; border-radius: 16px; }
+
+  /* Social Connect pills */
+  .social-connect-card { padding: 16px; border-radius: 18px; }
+  .social-pills { gap: 8px; }
+  .social-pill { padding: 8px 13px; font-size: 0.8rem; }
+
+  /* Native mobile Bottom-Sheet Modals */
+  .modal-root {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .modal-box {
+    width: 100%;
+    max-height: 92dvh;
+    border-radius: 22px 22px 0 0;
+    padding: 22px 16px max(24px, env(safe-area-inset-bottom));
+  }
+  .drawer-panel { width: min(380px, 94vw); }
+  .drawer-footer { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+  .side-drawer-panel { width: min(300px, 86vw); }
+
+  /* Admin mobile polish */
+  .stats-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .stat-tile { padding: 12px; }
+  .stat-tile strong { font-size: 1.32rem; }
+  .admin-toolbar { flex-direction: column; align-items: stretch; }
+  .theme-presets { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .rte-btn { min-width: 32px; height: 32px; }
+  .rte-select { max-width: 135px; font-size: 0.78rem; }
+  .variant-editor-row { grid-template-columns: 1fr 1fr; }
+  .table-wrap { -webkit-overflow-scrolling: touch; }
+  th, td { padding: 9px 10px; font-size: 0.8rem; }
+  #toast-container {
+    left: 12px;
+    right: 12px;
+    bottom: max(14px, env(safe-area-inset-bottom));
+    max-width: none;
+  }
+}
+
+@media (max-width: 380px) {
+  .auth-tab { font-size: 0.7rem; padding: 7px 3px; }
+  .user-pill { display: none; }
+  .home-quick-grid { grid-template-columns: 1fr; }
+}
