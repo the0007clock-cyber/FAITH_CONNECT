@@ -1065,7 +1065,7 @@
                       <strong style="font-size:1.12rem">${esc(p.name)}</strong>
                       <span style="font-size:0.82rem;opacity:0.9">${esc(p.address || p.guide_name || '')}</span>
                       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:4px">
-                        <span style="font-size:0.8rem;color:#ffd88a;font-weight:700">${esc(p.event_name)} (${esc(p.event_time)}) · <span class="countdown-time" data-place-id="${p.id}">${timeLeft(p.event_time, p.duration_min)}</span></span>
+                        <span style="font-size:0.8rem;color:#ffd88a;font-weight:700">${esc(p.event_name)} (${esc(p.event_time)}) · <span class="countdown-time" data-place-id="${p.id}">${timeLeft(p.event_time, p.duration_min)}</span></span>${(() => { const st = getPlaceOpenStatus(p); return st.hasSlots ? ` <span class="open-status-pill sm ${st.isOpen ? 'open' : 'closed'}"><span class="status-dot"></span>${esc(st.isOpen ? 'Open Now' : 'Closed')}</span>` : ''; })()}
                         <a href="${gUrl}" target="_blank" rel="noopener" class="map-dir-btn" style="margin-top:0;padding:5px 10px;font-size:0.74rem">Directions &rarr;</a>
                       </div>
                     </div>
@@ -1451,7 +1451,7 @@
             .bindPopup(`
               <div style="min-width:190px">
                 <strong style="font-size:0.95rem">${esc(p.name)}</strong>
-                <div style="font-size:0.78rem;color:#5c5f68;margin:2px 0">${esc(p.event_name)} · ${esc(p.event_time)}</div>
+                <div style="font-size:0.78rem;color:#5c5f68;margin:2px 0">${esc(p.event_name)} · ${esc(p.event_time)}</div>${(() => { const st = getPlaceOpenStatus(p); return st.hasSlots ? `<div style="font-size:0.74rem;font-weight:700;color:${st.isOpen ? '#0f6f57' : '#be123c'};margin:2px 0">${esc(st.badge)}</div>` : ''; })()}
                 <div style="font-size:0.78rem;font-weight:700;color:#b03818">${dist.toFixed(1)} km from you</div>
                 <a href="${gUrl}" target="_blank" rel="noopener" class="map-dir-btn" style="width:100%">Navigate in Google Maps &rarr;</a>
               </div>
@@ -1475,6 +1475,7 @@
               <span>${esc(p.event_name)} (${esc(p.event_time)})</span>
               <span class="countdown-time" data-place-id="${p.id}">${timeLeft(p.event_time, p.duration_min)}</span>
             </div>
+            ${openStatusHtml(p)}
             <div class="card-actions">
               <a href="${gUrl}" target="_blank" rel="noopener" class="btn btn-secondary">Directions</a>
               <button class="btn btn-primary" data-feature="feature_coupons" data-checkin="${p.id}">${esc(t.checkinBtn)}</button>
@@ -2720,7 +2721,7 @@
           <thead><tr><th>Name</th><th>Faith</th><th>Schedule</th><th>Actions</th></tr></thead>
           <tbody>${state.adminCache.places.map((p) => `
             <tr>
-              <td><strong>${esc(p.name)}</strong></td><td><span class="tag accent">${esc(p.religion)}</span></td><td>${esc(p.event_name)} · ${esc(p.event_time)}</td>
+              <td><strong>${esc(p.name)}</strong><div class="muted" style="font-size:0.72rem">${esc(formatCoordLabel(p.lat, p.lng))}</div></td><td><span class="tag accent">${esc(p.religion)}</span></td><td>${esc(p.event_name)} · ${esc(p.event_time)}${(() => { const st = getPlaceOpenStatus(p); return st.hasSlots ? `<div style="font-size:0.73rem;font-weight:700;color:${st.isOpen ? '#0f6f57' : '#be123c'};margin-top:2px">${esc(st.badge)}</div>` : ''; })()}</td>
               <td>${can('places') ? `<button class="btn btn-secondary btn-sm" data-edit-place="${p.id}">Edit</button> <button class="btn btn-danger btn-sm" data-del-place="${p.id}">Delete</button>` : '—'}</td>
             </tr>`).join('')}</tbody>
         </table></div>`;
@@ -3064,21 +3065,176 @@
     };
   }
 
+  
+  function parseOpenSlots(place) {
+    let raw = place?.open_slots;
+    if (!Array.isArray(raw)) {
+      try { raw = JSON.parse(place?.open_slots_json || '[]'); } catch { raw = []; }
+    }
+    if (!Array.isArray(raw)) return [];
+    const re = /^([01]\d|2[0-3]):[0-5]\d$/;
+    return raw.filter((s) => s && re.test(s.open) && re.test(s.close) && s.open !== s.close);
+  }
+
+  function fmtTime12(hhmm) {
+    const [hStr, mStr] = String(hhmm || '').split(':');
+    const h = Number(hStr);
+    const m = Number(mStr);
+    if (Number.isNaN(h) || Number.isNaN(m)) return String(hhmm || '');
+    const ampm = h >= 12 ? 'PM' : 'AM';
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    return `${h12}:${String(m).padStart(2, '0')} ${ampm}`;
+  }
+
+  function toMinutes(hhmm) {
+    const [h, m] = String(hhmm || '').split(':').map(Number);
+    return (h || 0) * 60 + (m || 0);
+  }
+
+  function getIstMinutesNow() {
+    try {
+      const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date());
+      const h = Number(parts.find((p) => p.type === 'hour')?.value || 0);
+      const m = Number(parts.find((p) => p.type === 'minute')?.value || 0);
+      return (h % 24) * 60 + m;
+    } catch {
+      const d = new Date();
+      return d.getHours() * 60 + d.getMinutes();
+    }
+  }
+
+  function getPlaceOpenStatus(place) {
+    const slots = parseOpenSlots(place);
+    if (!slots.length) return { hasSlots: false, isOpen: null, badge: '', detail: '', slots: [] };
+    const nowMin = getIstMinutesNow();
+    for (const s of slots) {
+      const st = toMinutes(s.open);
+      const en = toMinutes(s.close);
+      const inside = st < en ? (nowMin >= st && nowMin < en) : (nowMin >= st || nowMin < en);
+      if (inside) {
+        return {
+          hasSlots: true,
+          isOpen: true,
+          badge: `Open Now · Closes ${fmtTime12(s.close)}`,
+          detail: slots.map((x) => `${x.label ? x.label + ': ' : ''}${fmtTime12(x.open)}–${fmtTime12(x.close)}`).join(' | '),
+          slots,
+        };
+      }
+    }
+    const sorted = slots.slice().sort((x, y) => toMinutes(x.open) - toMinutes(y.open));
+    const next = sorted.find((x) => toMinutes(x.open) > nowMin) || sorted[0];
+    return {
+      hasSlots: true,
+      isOpen: false,
+      badge: `Closed · Opens ${fmtTime12(next.open)}`,
+      detail: slots.map((x) => `${x.label ? x.label + ': ' : ''}${fmtTime12(x.open)}–${fmtTime12(x.close)}`).join(' | '),
+      slots,
+    };
+  }
+
+  function openStatusHtml(place) {
+    const st = getPlaceOpenStatus(place);
+    if (!st.hasSlots) return '';
+    return `
+      <div class="place-open-wrap">
+        <span class="open-status-pill ${st.isOpen ? 'open' : 'closed'}">
+          <span class="status-dot"></span>${esc(st.badge)}
+        </span>
+        <div class="open-slots-line">${st.slots.map((x) => `<span>${x.label ? `<strong>${esc(x.label)}:</strong> ` : ''}${esc(fmtTime12(x.open))} – ${esc(fmtTime12(x.close))}</span>`).join('')}</div>
+      </div>`;
+  }
+
+  function formatCoordLabel(lat, lng) {
+    const la = Number(lat);
+    const lo = Number(lng);
+    if (!Number.isFinite(la) || !Number.isFinite(lo)) return '—';
+    return `${Math.abs(la).toFixed(6)}° ${la >= 0 ? 'N' : 'S'}, ${Math.abs(lo).toFixed(6)}° ${lo >= 0 ? 'E' : 'W'}`;
+  }
+
+  function parseGeoInputClient(raw, fallbackDir, axis) {
+    const str = String(raw || '').trim().toUpperCase();
+    if (!str) return null;
+    const max = axis === 'lat' ? 90 : 180;
+    const dms = str.match(/(-?\d+(?:\.\d+)?)\s*[°D\s]+\s*(\d+(?:\.\d+)?)\s*['’M\s]+\s*(\d+(?:\.\d+)?)?\s*["”S]?\s*([NSEW])?/);
+    if (dms && (str.includes('°') || str.includes("'") || str.includes('’'))) {
+      let val = Math.abs(Number(dms[1])) + Number(dms[2] || 0) / 60 + Number(dms[3] || 0) / 3600;
+      const dir = dms[4] || fallbackDir || '';
+      if (String(dms[1]).startsWith('-') || dir === 'S' || dir === 'W') val = -Math.abs(val);
+      return Number.isFinite(val) && Math.abs(val) <= max ? Number(val.toFixed(6)) : null;
+    }
+    const m = str.match(/-?\d+(?:\.\d+)?/);
+    if (!m) return null;
+    let val = Number(m[0]);
+    const dir = str.includes('S') ? 'S' : (str.includes('N') ? 'N' : (str.includes('W') ? 'W' : (str.includes('E') ? 'E' : fallbackDir)));
+    if (dir === 'S' || dir === 'W' || str.startsWith('-')) val = -Math.abs(val);
+    else val = Math.abs(val);
+    return Number.isFinite(val) && Math.abs(val) <= max ? Number(val.toFixed(6)) : null;
+  }
+
   function openPlaceEditor(existing) {
     const isEdit = Boolean(existing);
     const fonts = getAllFonts();
     const defaultImgs = { hindu: '/assets/temple.jpg', muslim: '/assets/mosque.jpg', sikh: '/assets/gurudwara.jpg', christian: '/assets/church.jpg' };
-    const p = existing || { religion: state.faith, name: '', address: '', desc: '', desc_font: 'Plus Jakarta Sans', event_name: 'Sandhya Aarti', event_time: '18:30', guide_name: '', lat: 28.55, lng: 77.20, image: defaultImgs[state.faith] || '/assets/temple.jpg' };
+    const p = existing || { religion: state.faith, name: '', address: '', desc: '', desc_font: 'Plus Jakarta Sans', event_name: 'Sandhya Aarti', event_time: '18:30', guide_name: '', lat: 25.594095, lng: 85.137565, image: defaultImgs[state.faith] || '/assets/temple.jpg', open_slots: [] };
+    const latNum = Number(p.lat);
+    const lngNum = Number(p.lng);
+    const initLatDir = Number.isFinite(latNum) && latNum < 0 ? 'S' : 'N';
+    const initLngDir = Number.isFinite(lngNum) && lngNum < 0 ? 'W' : 'E';
+    const initLatAbs = Number.isFinite(latNum) ? Math.abs(latNum).toFixed(6) : '';
+    const initLngAbs = Number.isFinite(lngNum) ? Math.abs(lngNum).toFixed(6) : '';
+    let slots = parseOpenSlots(p);
+    if (!slots.length) slots = [{ label: 'Morning', open: '05:00', close: '12:00' }];
+
     showModal(`
       <h2>${isEdit ? 'Edit Place' : 'Add Sacred Place'}</h2>
       <form id="place-edit-form" class="form-grid" style="margin-top:12px">
         <div class="full upload-row"><img id="plc-preview" src="${esc(p.image)}" class="avatar"><div style="flex:1"><label>Image URL <input name="image" id="plc-photo-url" value="${esc(p.image)}"></label><input type="file" id="plc-photo-file" accept="image/*" style="margin-top:6px;font-size:0.8rem"></div></div>
         <label>Name <input name="name" value="${esc(p.name)}" required></label>
         <label>Faith <select name="religion" id="plc-religion">${['hindu', 'muslim', 'sikh', 'christian'].map((f) => `<option value="${f}" ${p.religion === f ? 'selected' : ''}>${f}</option>`).join('')}</select></label>
-        <label>Event <input name="event_name" value="${esc(p.event_name)}"></label>
-        <label>Time (HH:MM) <input name="event_time" value="${esc(p.event_time)}"></label>
-        <label>Lat <input type="number" step="0.0001" name="lat" value="${p.lat}"></label>
-        <label>Lng <input type="number" step="0.0001" name="lng" value="${p.lng}"></label>
+        <label>Main Event / Aarti <input name="event_name" value="${esc(p.event_name)}"></label>
+        <label>Aarti / Event Time <input type="time" name="event_time" value="${esc(p.event_time)}"></label>
+
+        <div class="full open-slots-editor">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+            <strong>Opening & Closing Timings (India Time · IST)</strong>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-add-open-slot">+ Add Timing Slot</button>
+          </div>
+          <p class="muted" style="font-size:0.78rem;margin-bottom:8px">Add 1, 2, 3, or more daily sessions (e.g. Morning 05:00–12:00, Afternoon 13:00–15:00, Evening 16:00–21:00). Live <strong>Open Now / Closed</strong> badge updates automatically.</p>
+          <div id="plc-slots-list"></div>
+        </div>
+
+        <div class="full coord-smart-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+            <strong>GPS Coordinates (N/S & E/W · 6-Decimal Precision)</strong>
+            <span class="tag green" id="plc-coord-preview">${esc(formatCoordLabel(latNum, lngNum))}</span>
+          </div>
+          <label style="margin-bottom:8px">Quick Paste (Google Maps link, 25.5941° N, 85.1376° E, or DMS)
+            <input type="text" id="plc-coord-paste" placeholder="Paste Google Maps URL or coordinates here...">
+          </label>
+          <div class="coord-grid-2">
+            <div>
+              <span class="coord-lbl">Latitude (North / South)</span>
+              <div class="coord-input-row">
+                <input type="text" inputmode="text" id="plc-lat-val" value="${esc(initLatAbs)}" placeholder="25.594095 or 25°35'38.7&quot;" required>
+                <select id="plc-lat-dir" aria-label="Latitude direction">
+                  <option value="N" ${initLatDir === 'N' ? 'selected' : ''}>N</option>
+                  <option value="S" ${initLatDir === 'S' ? 'selected' : ''}>S</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <span class="coord-lbl">Longitude (East / West)</span>
+              <div class="coord-input-row">
+                <input type="text" inputmode="text" id="plc-lng-val" value="${esc(initLngAbs)}" placeholder="85.137565 or 85°08'15.2&quot;" required>
+                <select id="plc-lng-dir" aria-label="Longitude direction">
+                  <option value="E" ${initLngDir === 'E' ? 'selected' : ''}>E</option>
+                  <option value="W" ${initLngDir === 'W' ? 'selected' : ''}>W</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <label class="full">Address <input name="address" value="${esc(p.address)}"></label>
         <label class="full">Guide <input name="guide_name" value="${esc(p.guide_name)}"></label>
         <label class="full">Default Description Font Style
@@ -3093,6 +3249,81 @@
         <button type="submit" class="btn btn-primary full">Save Place</button>
       </form>
     `);
+
+    const renderSlots = () => {
+      const box = $('#plc-slots-list');
+      if (!box) return;
+      box.innerHTML = slots.map((s, i) => `
+        <div class="open-slot-row" data-slot-idx="${i}">
+          <input type="text" class="slot-lbl" data-si="${i}" data-sf="label" value="${esc(s.label || '')}" placeholder="Session ${i + 1} (e.g. Morning)">
+          <input type="time" data-si="${i}" data-sf="open" value="${esc(s.open || '05:00')}">
+          <span class="muted" style="font-size:0.8rem">to</span>
+          <input type="time" data-si="${i}" data-sf="close" value="${esc(s.close || '12:00')}">
+          <button type="button" class="btn btn-danger btn-sm" data-del-slot="${i}" title="Remove">×</button>
+        </div>
+      `).join('') || '<p class="muted" style="font-size:0.8rem">No opening slots added yet.</p>';
+      box.querySelectorAll('input').forEach((inp) => {
+        inp.oninput = () => { slots[Number(inp.dataset.si)][inp.dataset.sf] = inp.value; };
+      });
+      box.querySelectorAll('[data-del-slot]').forEach((btn) => {
+        btn.onclick = () => { slots.splice(Number(btn.dataset.delSlot), 1); renderSlots(); };
+      });
+    };
+    renderSlots();
+    $('#btn-add-open-slot').onclick = () => {
+      if (slots.length >= 6) return toast('Maximum 6 daily sessions allowed.', 'error');
+      const presets = [
+        { label: 'Morning', open: '05:00', close: '12:00' },
+        { label: 'Evening', open: '16:00', close: '21:00' },
+        { label: 'Afternoon', open: '13:00', close: '15:00' },
+      ];
+      slots.push({ ...(presets[slots.length] || { label: `Session ${slots.length + 1}`, open: '18:00', close: '20:00' }) });
+      renderSlots();
+    };
+
+    const updateCoordPreview = () => {
+      const la = parseGeoInputClient($('#plc-lat-val').value, $('#plc-lat-dir').value, 'lat');
+      const lo = parseGeoInputClient($('#plc-lng-val').value, $('#plc-lng-dir').value, 'lng');
+      const prev = $('#plc-coord-preview');
+      if (la !== null && lo !== null) {
+        prev.textContent = formatCoordLabel(la, lo);
+        prev.className = 'tag green';
+      } else {
+        prev.textContent = 'Check coordinates';
+        prev.className = 'tag red';
+      }
+    };
+    ['#plc-lat-val', '#plc-lng-val', '#plc-lat-dir', '#plc-lng-dir'].forEach((sel) => {
+      $(sel).addEventListener('input', updateCoordPreview);
+      $(sel).addEventListener('change', updateCoordPreview);
+    });
+    $('#plc-coord-paste').addEventListener('input', (e) => {
+      const txt = e.target.value.trim();
+      if (!txt) return;
+      const gm = txt.match(/@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/) || txt.match(/[?&](?:q|ll|destination)=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/);
+      if (gm) {
+        const la = Number(gm[1]); const lo = Number(gm[2]);
+        $('#plc-lat-val').value = Math.abs(la).toFixed(6);
+        $('#plc-lat-dir').value = la < 0 ? 'S' : 'N';
+        $('#plc-lng-val').value = Math.abs(lo).toFixed(6);
+        $('#plc-lng-dir').value = lo < 0 ? 'W' : 'E';
+        updateCoordPreview();
+        return;
+      }
+      const parts = txt.split(',');
+      if (parts.length >= 2) {
+        const la = parseGeoInputClient(parts[0], $('#plc-lat-dir').value, 'lat');
+        const lo = parseGeoInputClient(parts[1], $('#plc-lng-dir').value, 'lng');
+        if (la !== null && lo !== null) {
+          $('#plc-lat-val').value = Math.abs(la).toFixed(6);
+          $('#plc-lat-dir').value = la < 0 ? 'S' : 'N';
+          $('#plc-lng-val').value = Math.abs(lo).toFixed(6);
+          $('#plc-lng-dir').value = lo < 0 ? 'W' : 'E';
+          updateCoordPreview();
+        }
+      }
+    });
+
     wireImageUpload('#plc-photo-file', '#plc-photo-url', '#plc-preview');
     wireRichEditors($('#place-edit-form'));
     const plcSurf = $('#place-edit-form .rte-surface');
@@ -3108,11 +3339,21 @@
     };
     $('#place-edit-form').onsubmit = async (e) => {
       e.preventDefault();
+      const la = parseGeoInputClient($('#plc-lat-val').value, $('#plc-lat-dir').value, 'lat');
+      const lo = parseGeoInputClient($('#plc-lng-val').value, $('#plc-lng-dir').value, 'lng');
+      if (la === null || lo === null) {
+        return toast('Please enter valid Latitude (-90..90 N/S) and Longitude (-180..180 E/W).', 'error');
+      }
+      const cleanSlots = slots.filter((x) => x.open && x.close && x.open !== x.close);
+      const data = Object.fromEntries(new FormData(e.target).entries());
+      data.lat = la;
+      data.lng = lo;
+      data.open_slots = cleanSlots;
       await api(isEdit ? `/api/admin/places/${p.id}` : '/api/admin/places', {
         method: isEdit ? 'PATCH' : 'POST',
-        body: JSON.stringify(Object.fromEntries(new FormData(e.target).entries())),
+        body: JSON.stringify(data),
       });
-      closeModal(); toast('Saved!', 'success'); await loadAdminPanel(); await loadAllData();
+      closeModal(); toast('Place saved with timings & GPS!', 'success'); await loadAdminPanel(); await loadAllData();
     };
   }
 

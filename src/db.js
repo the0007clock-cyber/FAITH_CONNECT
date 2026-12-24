@@ -130,6 +130,7 @@ function initSchema() {
       guide_name TEXT NOT NULL DEFAULT '',
       address TEXT NOT NULL DEFAULT '',
       image TEXT NOT NULL DEFAULT '',
+      open_slots_json TEXT NOT NULL DEFAULT '[]',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -364,6 +365,9 @@ function initSchema() {
   const placeCols = db.prepare('PRAGMA table_info(places)').all().map((c) => c.name);
   if (!placeCols.includes('desc_font')) {
     db.exec("ALTER TABLE places ADD COLUMN desc_font TEXT NOT NULL DEFAULT 'Plus Jakarta Sans';");
+  }
+  if (!placeCols.includes('open_slots_json')) {
+    db.exec("ALTER TABLE places ADD COLUMN open_slots_json TEXT NOT NULL DEFAULT '[]';");
   }
   const cpCols = db.prepare('PRAGMA table_info(coupons)').all().map((c) => c.name);
   if (!cpCols.includes('rarity_tier')) {

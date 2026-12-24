@@ -2320,3 +2320,115 @@ html, body {
   .track-meta-grid { grid-template-columns: 1fr; }
   .session-pill { align-items: flex-start; width: 100%; }
 }
+
+/* ============================================================
+   TEMPLE / PLACE OPEN-CLOSED STATUS & SMART N/S E/W COORDS
+   ============================================================ */
+.place-open-wrap {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.open-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+.open-status-pill.sm {
+  padding: 2px 8px;
+  font-size: 0.7rem;
+  margin-left: 6px;
+}
+.open-status-pill.open {
+  background: rgba(15, 111, 87, 0.14);
+  color: #0f6f57;
+  border: 1px solid rgba(15, 111, 87, 0.30);
+}
+.open-status-pill.closed {
+  background: rgba(190, 18, 60, 0.12);
+  color: #be123c;
+  border: 1px solid rgba(190, 18, 60, 0.28);
+}
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  display: inline-block;
+}
+.open-slots-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.76rem;
+  color: var(--muted, #5b606c);
+}
+.open-slots-line span {
+  background: var(--surface-alt, #f5efe8);
+  border: 1px solid var(--border, #e4ddd5);
+  border-radius: 7px;
+  padding: 2px 7px;
+}
+.open-slots-editor,
+.coord-smart-box {
+  background: var(--surface-alt, #f6f1ea);
+  border: 1px solid var(--border, #e4ddd5);
+  border-radius: 12px;
+  padding: 12px;
+}
+.open-slot-row {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr auto 1fr auto;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.open-slot-row input {
+  padding: 6px 8px;
+  font-size: 0.85rem;
+}
+.coord-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.coord-lbl {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.coord-input-row {
+  display: flex;
+  gap: 6px;
+}
+.coord-input-row input {
+  flex: 1;
+  min-width: 0;
+  font-size: 1rem;
+}
+.coord-input-row select {
+  width: 64px;
+  font-weight: 800;
+  text-align: center;
+}
+@media (max-width: 640px) {
+  .open-slot-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .open-slot-row .slot-lbl {
+    grid-column: 1 / -1;
+  }
+  .open-slot-row span.muted {
+    display: none;
+  }
+  .coord-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}

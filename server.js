@@ -927,7 +927,7 @@ app.get('/api/faith-data', (req, res) => {
   const religion = VALID_RELIGIONS.includes(requested) ? requested : 'hindu';
   const { flags } = getFeatureFlags();
 
-  const places = db.prepare('SELECT * FROM places WHERE religion = ? ORDER BY id ASC').all(religion);
+  const places = db.prepare('SELECT * FROM places WHERE religion = ? ORDER BY id ASC').all(religion).map(formatPlace);
   const clergy = getClergyWithRatings('WHERE religion = ?', [religion]);
   const services = db.prepare('SELECT * FROM services WHERE religion = ? ORDER BY id ASC').all(religion);
   const essentials = flags.feature_store !== false
@@ -1670,8 +1670,55 @@ app.get('/api/audit-logs', requireAdmin, (req, res) => {
 // ============================================================
 // ADMIN CRUD: PLACES
 // ============================================================
+
+function normalizeOpenSlots(raw) {
+  let list = raw;
+  if (typeof raw === 'string') {
+    list = safeParseJSON(raw, []);
+  }
+  if (!Array.isArray(list)) return [];
+  const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+  return list
+    .map((slot, i) => ({
+      label: String(slot?.label || `Session ${i + 1}`).trim().slice(0, 40),
+      open: String(slot?.open || '').trim(),
+      close: String(slot?.close || '').trim(),
+    }))
+    .filter((slot) => timeRe.test(slot.open) && timeRe.test(slot.close) && slot.open !== slot.close)
+    .slice(0, 6);
+}
+
+function parseGeoCoordServer(raw, axis = 'lat') {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const max = axis === 'lat' ? 90 : 180;
+    return Math.abs(raw) <= max ? Number(raw.toFixed(6)) : null;
+  }
+  const str = String(raw).trim().toUpperCase();
+  if (!str) return null;
+  const max = axis === 'lat' ? 90 : 180;
+  const dms = str.match(/(-?\d+(?:\.\d+)?)\s*[°D\s]+\s*(\d+(?:\.\d+)?)\s*['’M\s]+\s*(\d+(?:\.\d+)?)?\s*["”S]?\s*([NSEW])?/);
+  if (dms && (str.includes('°') || str.includes("'") || str.includes('’'))) {
+    let val = Math.abs(Number(dms[1])) + Number(dms[2] || 0) / 60 + Number(dms[3] || 0) / 3600;
+    const dir = dms[4] || '';
+    if (String(dms[1]).startsWith('-') || dir === 'S' || dir === 'W') val = -val;
+    return Number.isFinite(val) && Math.abs(val) <= max ? Number(val.toFixed(6)) : null;
+  }
+  const numMatch = str.match(/-?\d+(?:\.\d+)?/);
+  if (!numMatch) return null;
+  let val = Number(numMatch[0]);
+  if (/[SW]/.test(str)) val = -Math.abs(val);
+  else if (/[NE]/.test(str) && !str.startsWith('-')) val = Math.abs(val);
+  return Number.isFinite(val) && Math.abs(val) <= max ? Number(val.toFixed(6)) : null;
+}
+
+function formatPlace(p) {
+  if (!p) return null;
+  return { ...p, open_slots: normalizeOpenSlots(p.open_slots_json) };
+}
+
 app.get('/api/admin/places', requireAdmin, (_req, res) => {
-  res.json({ places: db.prepare('SELECT * FROM places ORDER BY religion, id DESC').all() });
+  res.json({ places: db.prepare('SELECT * FROM places ORDER BY religion, id DESC').all().map(formatPlace) });
 });
 
 const ALLOWED_FONTS = ['Plus Jakarta Sans', 'Fraunces', 'Playfair Display', 'Lora', 'Poppins', 'Cinzel', 'Noto Sans Devanagari'];
@@ -1682,12 +1729,18 @@ app.post('/api/admin/places', requireAdmin, requirePerm('places'), (req, res) =>
     return res.status(400).json({ error: 'Valid religion and name are required.' });
   }
   const font = ALLOWED_FONTS.includes(b.desc_font) ? b.desc_font : 'Plus Jakarta Sans';
+  const lat = parseGeoCoordServer(b.lat, 'lat');
+  const lng = parseGeoCoordServer(b.lng, 'lng');
+  if (lat === null || lng === null) {
+    return res.status(400).json({ error: 'Enter valid Latitude (-90 to 90 N/S) and Longitude (-180 to 180 E/W).' });
+  }
+  const openSlots = normalizeOpenSlots(b.open_slots ?? b.open_slots_json);
   const info = db.prepare(`
-    INSERT INTO places (religion, name, lat, lng, desc, desc_font, event_name, event_time, duration_min, guide_name, address, image)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(b.religion, b.name, Number(b.lat || 28.55), Number(b.lng || 77.20), b.desc || '', font, b.event_name || 'Prayer', b.event_time || '18:30', Number(b.duration_min || 30), b.guide_name || '', b.address || '', b.image || `/assets/${b.religion === 'hindu' ? 'temple' : b.religion === 'muslim' ? 'mosque' : b.religion === 'sikh' ? 'gurudwara' : 'church'}.jpg`);
-  logAudit({ actor: req.user, action: 'PLACE_CREATED', targetType: 'place', targetId: info.lastInsertRowid, details: `Added ${b.name} (${b.religion}).` });
-  res.status(201).json({ place: db.prepare('SELECT * FROM places WHERE id = ?').get(info.lastInsertRowid) });
+    INSERT INTO places (religion, name, lat, lng, desc, desc_font, event_name, event_time, duration_min, guide_name, address, image, open_slots_json)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(b.religion, b.name, lat, lng, b.desc || '', font, b.event_name || 'Prayer', b.event_time || '18:30', Number(b.duration_min || 30), b.guide_name || '', b.address || '', b.image || `/assets/${b.religion === 'hindu' ? 'temple' : b.religion === 'muslim' ? 'mosque' : b.religion === 'sikh' ? 'gurudwara' : 'church'}.jpg`, JSON.stringify(openSlots));
+  logAudit({ actor: req.user, action: 'PLACE_CREATED', targetType: 'place', targetId: info.lastInsertRowid, details: `Added ${b.name} (${b.religion}) [${lat}, ${lng}] with ${openSlots.length} timing slot(s).` });
+  res.status(201).json({ place: formatPlace(db.prepare('SELECT * FROM places WHERE id = ?').get(info.lastInsertRowid)) });
 });
 
 app.patch('/api/admin/places/:id', requireAdmin, requirePerm('places'), (req, res) => {
@@ -1696,14 +1749,29 @@ app.patch('/api/admin/places/:id', requireAdmin, requirePerm('places'), (req, re
   if (!ex) return res.status(404).json({ error: 'Place not found.' });
   const b = req.body;
   const font = b.desc_font && ALLOWED_FONTS.includes(b.desc_font) ? b.desc_font : (ex.desc_font || 'Plus Jakarta Sans');
+  let nextLat = ex.lat;
+  let nextLng = ex.lng;
+  if (b.lat !== undefined) {
+    const parsed = parseGeoCoordServer(b.lat, 'lat');
+    if (parsed === null) return res.status(400).json({ error: 'Invalid Latitude (-90 to 90 N/S).' });
+    nextLat = parsed;
+  }
+  if (b.lng !== undefined) {
+    const parsed = parseGeoCoordServer(b.lng, 'lng');
+    if (parsed === null) return res.status(400).json({ error: 'Invalid Longitude (-180 to 180 E/W).' });
+    nextLng = parsed;
+  }
+  const openSlotsJson = (b.open_slots !== undefined || b.open_slots_json !== undefined)
+    ? JSON.stringify(normalizeOpenSlots(b.open_slots ?? b.open_slots_json))
+    : (ex.open_slots_json || '[]');
   db.prepare(`
-    UPDATE places SET religion=?, name=?, lat=?, lng=?, desc=?, desc_font=?, event_name=?, event_time=?, duration_min=?, guide_name=?, address=?, image=?
+    UPDATE places SET religion=?, name=?, lat=?, lng=?, desc=?, desc_font=?, event_name=?, event_time=?, duration_min=?, guide_name=?, address=?, image=?, open_slots_json=?
     WHERE id=?
   `).run(
     VALID_RELIGIONS.includes(b.religion) ? b.religion : ex.religion,
     b.name ?? ex.name,
-    b.lat !== undefined ? Number(b.lat) : ex.lat,
-    b.lng !== undefined ? Number(b.lng) : ex.lng,
+    nextLat,
+    nextLng,
     b.desc ?? ex.desc,
     font,
     b.event_name ?? ex.event_name,
@@ -1712,10 +1780,11 @@ app.patch('/api/admin/places/:id', requireAdmin, requirePerm('places'), (req, re
     b.guide_name ?? ex.guide_name,
     b.address ?? ex.address,
     b.image ?? ex.image,
+    openSlotsJson,
     id
   );
-  logAudit({ actor: req.user, action: 'PLACE_UPDATED', targetType: 'place', targetId: id, details: `Updated place ${b.name ?? ex.name}.` });
-  res.json({ place: db.prepare('SELECT * FROM places WHERE id = ?').get(id) });
+  logAudit({ actor: req.user, action: 'PLACE_UPDATED', targetType: 'place', targetId: id, details: `Updated place ${b.name ?? ex.name} [${nextLat}, ${nextLng}].` });
+  res.json({ place: formatPlace(db.prepare('SELECT * FROM places WHERE id = ?').get(id)) });
 });
 
 app.delete('/api/admin/places/:id', requireAdmin, requirePerm('places'), (req, res) => {
