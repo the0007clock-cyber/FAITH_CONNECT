@@ -1252,32 +1252,40 @@
   // ============================================================
   const MAP_TILES = {
     modern: {
-      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-      attr: 'Tiles &copy; Esri &mdash; Source: Esri, HERE, Garmin, OpenStreetMap',
-      subdomains: '',
-    },
-    street: {
       url: 'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
       attr: '&copy; OpenStreetMap contributors, HOT',
       subdomains: 'abc',
+      maxNativeZoom: 18,
+      mapClass: '',
+    },
+    street: {
+      url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      attr: '&copy; OpenStreetMap contributors',
+      subdomains: '',
+      maxNativeZoom: 19,
+      mapClass: '',
     },
     satellite: {
       url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
       overlay: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
       attr: 'Tiles &copy; Esri &mdash; World Imagery',
       subdomains: '',
+      maxNativeZoom: 18,
+      mapClass: '',
     },
     minimal: {
-      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-      overlay: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
-      attr: 'Tiles &copy; Esri &mdash; Light Gray Canvas',
+      url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      attr: '&copy; OpenStreetMap contributors',
       subdomains: '',
+      maxNativeZoom: 19,
+      mapClass: 'fc-map-minimal',
     },
     dark: {
-      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-      overlay: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
-      attr: 'Tiles &copy; Esri &mdash; Dark Gray Canvas',
+      url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      attr: '&copy; OpenStreetMap contributors',
       subdomains: '',
+      maxNativeZoom: 19,
+      mapClass: 'fc-map-dark',
     },
   };
 
@@ -1293,11 +1301,25 @@
     if (state.tileLayer) { state.map.removeLayer(state.tileLayer); state.tileLayer = null; }
     if (state.tileOverlay) { state.map.removeLayer(state.tileOverlay); state.tileOverlay = null; }
     const cfg = MAP_TILES[key];
-    const opts = { attribution: cfg.attr, maxZoom: key === 'minimal' || key === 'dark' ? 16 : 19, minZoom: 2 };
+    const mapEl = $('#map');
+    if (mapEl) {
+      mapEl.classList.remove('fc-map-minimal', 'fc-map-dark');
+      if (cfg.mapClass) mapEl.classList.add(cfg.mapClass);
+    }
+    const opts = {
+      attribution: cfg.attr,
+      maxNativeZoom: cfg.maxNativeZoom || 18,
+      maxZoom: 20,
+      minZoom: 2,
+    };
     if (cfg.subdomains) opts.subdomains = cfg.subdomains;
     state.tileLayer = L.tileLayer(cfg.url, opts).addTo(state.map);
     if (cfg.overlay) {
-      state.tileOverlay = L.tileLayer(cfg.overlay, { maxZoom: opts.maxZoom, minZoom: 2 }).addTo(state.map);
+      state.tileOverlay = L.tileLayer(cfg.overlay, {
+        maxNativeZoom: cfg.maxNativeZoom || 18,
+        maxZoom: 20,
+        minZoom: 2,
+      }).addTo(state.map);
     }
   }
 

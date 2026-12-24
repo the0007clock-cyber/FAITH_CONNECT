@@ -620,6 +620,9 @@ textarea { resize: vertical; min-height: 76px; }
   margin: 12px 0 24px;
 }
 #map { height: 390px; width: 100%; background: #eef1f5; position: relative; z-index: 1; }
+#map.fc-map-minimal .leaflet-tile-pane { filter: grayscale(88%) brightness(1.05) contrast(0.92); }
+#map.fc-map-dark .leaflet-tile-pane { filter: invert(96%) hue-rotate(180deg) brightness(94%) contrast(94%); }
+#map.fc-map-dark { background: #181c24; }
 .map-card .leaflet-top,
 .map-card .leaflet-bottom { z-index: 400; }
 .map-controls {
