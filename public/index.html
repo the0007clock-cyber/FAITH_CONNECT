@@ -249,9 +249,17 @@
             </div>
           </div>
         </div>
+        <div class="filter-bar" id="places-radius-bar" aria-label="Distance radius filter">
+          <button type="button" class="filter-chip" data-radius-km="5">5 km</button>
+          <button type="button" class="filter-chip" data-radius-km="10">10 km</button>
+          <button type="button" class="filter-chip active" data-radius-km="15">Within 15 km (GPS)</button>
+          <button type="button" class="filter-chip" data-radius-km="25">25 km</button>
+          <button type="button" class="filter-chip" data-radius-km="0">All Distances</button>
+        </div>
         <div class="map-card">
           <div class="map-controls" aria-label="Map style controls">
             <button type="button" class="map-chip active" data-map-style="voyager">Modern</button>
+            <button type="button" class="map-chip" data-map-style="street">Street</button>
             <button type="button" class="map-chip" data-map-style="positron">Minimal</button>
             <button type="button" class="map-chip" data-map-style="dark">Dark</button>
             <button type="button" class="map-chip map-locate-btn" id="btn-map-locate" title="Center on my location">My Location</button>
@@ -386,6 +394,7 @@
               <button class="admin-tab" data-admin-tab="page_store">Store Header</button>
               <button class="admin-tab" data-admin-tab="page_clergy">Pandit Ji Header</button>
               <button class="admin-tab" data-admin-tab="page_services">Packages Header</button>
+              <button class="admin-tab" data-admin-tab="page_contact">Contact & Social</button>
             </div>
 
             <div class="admin-nav-group">

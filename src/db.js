@@ -70,6 +70,20 @@ const DEFAULT_PAGE_CONFIGS = {
     banner_enabled: false,
     banner_text: 'Custom ceremony packages include full required item checklists.',
   },
+  contact: {
+    enabled: true,
+    heading: 'Connect With FaithConnect',
+    subtitle: 'Need help with bookings, sacred spaces, vendors, or orders? Reach us anytime on WhatsApp, Instagram, or Email.',
+    email: 'the0007clock@gmail.com',
+    phone: '',
+    whatsapp: '',
+    whatsapp_message: 'Namaste FaithConnect! I have a question.',
+    instagram_url: '',
+    instagram_handle: '@faithconnect',
+    youtube_url: '',
+    facebook_url: '',
+    hours: '8:00 AM – 9:00 PM IST (Mon–Sun)',
+  },
 };
 
 function initSchema() {

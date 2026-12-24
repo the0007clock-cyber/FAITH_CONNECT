@@ -73,6 +73,9 @@
     customerFilter: 'all',
     customerSearch: '',
     vendorFilter: 'all',
+    placeRadiusKm: 15,
+    homeSlideIdx: 0,
+    homeSlideTimer: null,
     lastFlashCustomerId: null,
     alertsEnabled: localStorage.getItem('fc_alerts') === 'true',
     notifiedEvents: new Set(),
@@ -937,10 +940,14 @@
     const clergy = state.data.clergy || [];
     const store = state.data.essentials || [];
     const services = state.data.services || [];
-    const nearest = places.slice().sort((a, b) =>
-      haversineKm(state.location.lat, state.location.lng, a.lat, a.lng) -
-      haversineKm(state.location.lat, state.location.lng, b.lat, b.lng)
-    )[0];
+    const radiusKm = Number(state.placeRadiusKm || 15);
+    const withDist = places
+      .map((p) => ({ ...p, _dist: haversineKm(state.location.lat, state.location.lng, p.lat, p.lng) }))
+      .sort((a, b) => a._dist - b._dist);
+    const withinRadius = radiusKm > 0 ? withDist.filter((p) => p._dist <= radiusKm) : withDist;
+    const usedFallback = radiusKm > 0 && withinRadius.length === 0 && withDist.length > 0;
+    const nearbyPlaces = usedFallback ? withDist.slice(0, 5) : withinRadius;
+    const sliderList = nearbyPlaces;
     const featStore = store.slice(0, 3);
     const activeOffers = state.myCoupons.filter((c) => !c.used).length + (state.myPromoCodes || []).length;
     const homeTitle = state.lang === 'hi'
@@ -952,7 +959,7 @@
     root.innerHTML = `
       <div class="home-hero">
         <div>
-          <span class="home-hero-badge">${esc(t.name)} · ${esc(state.location.label || 'Live')}</span>
+          <span class="home-hero-badge">${esc(t.name)} · ${esc(state.location.label || 'Live')} · ${usedFallback ? 'Nearest Available' : (radiusKm > 0 ? `${radiusKm} km` : 'All')}</span>
           <h1>${esc(homeTitle)}</h1>
           <p>${esc(t.placesSub)}</p>
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
@@ -963,8 +970,8 @@
         </div>
         <div class="hero-meta">
           <div class="stat-mini" style="background:rgba(255,255,255,0.1);border-color:rgba(255,255,255,0.2);color:#fff">
-            <strong style="color:#ffd88a">${places.length}</strong>
-            <span style="color:rgba(255,255,255,0.8)">${esc(t.navPlaces)}</span>
+            <strong style="color:#ffd88a">${nearbyPlaces.length}</strong>
+            <span style="color:rgba(255,255,255,0.8)">${usedFallback ? 'Nearest Found' : (radiusKm > 0 ? `Within ${radiusKm} km` : 'All Spaces')}</span>
           </div>
           <div class="stat-mini" style="background:rgba(255,255,255,0.1);border-color:rgba(255,255,255,0.2);color:#fff" data-feature="feature_coupons">
             <strong style="color:#ffd88a">${activeOffers}</strong>
@@ -975,9 +982,9 @@
 
       <div class="home-quick-grid">
         <button type="button" class="home-quick-card" data-home-go="places">
-          <span class="home-quick-count">${places.length}</span>
+          <span class="home-quick-count">${nearbyPlaces.length}</span>
           <strong>${esc(t.navPlaces)}</strong>
-          <span class="muted" style="font-size:0.82rem">Modern world map & live countdowns</span>
+          <span class="muted" style="font-size:0.82rem">${usedFallback ? 'Showing nearest registered spaces' : `Auto-filtered within ${radiusKm > 0 ? `${radiusKm} km` : 'all'} GPS`}</span>
         </button>
         <button type="button" class="home-quick-card" data-home-go="clergy">
           <span class="home-quick-count">${clergy.length}</span>
@@ -998,23 +1005,38 @@
 
       <div class="home-split-grid">
         <div class="panel-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px">
-            <h2>Nearest Live Schedule</h2>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+            <h2>${usedFallback ? 'Nearest Registered Spaces' : `Nearby Within ${radiusKm > 0 ? `${radiusKm} km` : 'All Areas'}`}</h2>
             <button type="button" class="btn btn-outline btn-sm" data-home-go="places">Open Map</button>
           </div>
-          ${nearest ? `
-            <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
-              <img src="${esc(nearest.image)}" alt="${esc(nearest.name)}" style="width:110px;height:86px;object-fit:cover;border-radius:12px;border:1px solid var(--line)">
-              <div style="flex:1;min-width:180px">
-                <strong style="font-size:1.05rem">${esc(nearest.name)}</strong>
-                <div class="muted" style="font-size:0.82rem;margin:2px 0 8px">${esc(nearest.address || nearest.guide_name || '')}</div>
-                <div class="countdown-box">
-                  <span>${esc(nearest.event_name)} (${esc(nearest.event_time)})</span>
-                  <span class="countdown-time" data-place-id="${nearest.id}">${timeLeft(nearest.event_time, nearest.duration_min)}</span>
-                </div>
+          ${usedFallback ? `<p class="muted" style="font-size:0.78rem;margin-bottom:8px">No uploaded spaces within ${radiusKm} km of <strong>${esc(state.location.label || 'your location')}</strong> — showing closest available.</p>` : ''}
+          ${sliderList.length ? `
+            <div class="gps-slider-wrap">
+              <div class="gps-slider-track" id="gps-slider-track">
+                ${sliderList.map((p) => {
+                  const gUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(p.lat)},${encodeURIComponent(p.lng)}`;
+                  return `
+                  <div class="gps-slide">
+                    <img src="${esc(p.image)}" alt="${esc(p.name)}" data-home-go="places" style="cursor:pointer">
+                    <span class="gps-slide-badge">${p._dist.toFixed(1)} km away</span>
+                    <div class="gps-slide-overlay">
+                      <strong style="font-size:1.12rem">${esc(p.name)}</strong>
+                      <span style="font-size:0.82rem;opacity:0.9">${esc(p.address || p.guide_name || '')}</span>
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:4px">
+                        <span style="font-size:0.8rem;color:#ffd88a;font-weight:700">${esc(p.event_name)} (${esc(p.event_time)}) · <span class="countdown-time" data-place-id="${p.id}">${timeLeft(p.event_time, p.duration_min)}</span></span>
+                        <a href="${gUrl}" target="_blank" rel="noopener" class="map-dir-btn" style="margin-top:0;padding:5px 10px;font-size:0.74rem">Directions &rarr;</a>
+                      </div>
+                    </div>
+                  </div>`;
+                }).join('')}
               </div>
             </div>
-          ` : '<p class="muted">No verified spaces added for this faith yet.</p>'}
+            ${sliderList.length > 1 ? `<div class="gps-slider-dots" id="gps-slider-dots">${sliderList.map((_, i) => `<button type="button" class="gps-dot ${i === 0 ? 'active' : ''}" data-slide-to="${i}" aria-label="Slide ${i + 1}"></button>`).join('')}</div>` : ''}
+          ` : `
+            <div style="text-align:center;padding:18px 10px">
+              <p class="muted">No spaces uploaded for this faith yet. Add one in <em>Admin → Places</em>.</p>
+            </div>
+          `}
         </div>
 
         <div class="panel-card" data-feature="feature_store">
@@ -1038,9 +1060,113 @@
           }).join('') || '<p class="muted">No essentials listed yet.</p>'}
         </div>
       </div>
+
+      ${(() => {
+        const c = (state.pageConfigs && state.pageConfigs.contact) || { enabled: true, email: 'the0007clock@gmail.com' };
+        if (c.enabled === false) return '';
+        return `
+          <div class="social-connect-card">
+            <div>
+              <h2 style="font-size:1.3rem">${esc(c.heading || 'Connect With FaithConnect')}</h2>
+              <p class="muted" style="margin-top:4px;max-width:520px">${esc(c.subtitle || 'Reach us anytime on WhatsApp, Instagram, phone, or email.')}</p>
+            </div>
+            <div class="social-pills">
+              ${socialButtonsHtml(c)}
+              <button type="button" class="social-pill social-pill-phone" id="home-open-contact">Message Us</button>
+            </div>
+          </div>`;
+      })()}
     `;
     $$('[data-home-go]', root).forEach((b) => (b.onclick = () => switchTab(b.dataset.homeGo)));
+    if ($('#home-open-contact')) $('#home-open-contact').onclick = openContactModal;
+    if ($('#home-show-all-places')) $('#home-show-all-places').onclick = () => { state.placeRadiusKm = 0; renderHome(); renderPlaces(); switchTab('places'); };
+    $$('[data-unconfigured-social]', root).forEach((b) => (b.onclick = openContactModal));
+
+    // Auto-moving slider timer for nearby places within GPS radius
+    if (state.homeSlideTimer) { clearInterval(state.homeSlideTimer); state.homeSlideTimer = null; }
+    state.homeSlideIdx = 0;
+    const goSlide = (idx) => {
+      const track = $('#gps-slider-track');
+      if (!track || !sliderList.length) return;
+      state.homeSlideIdx = (idx + sliderList.length) % sliderList.length;
+      track.style.transform = `translateX(-${state.homeSlideIdx * 100}%)`;
+      $$('.gps-dot', root).forEach((d, i) => d.classList.toggle('active', i === state.homeSlideIdx));
+    };
+    $$('[data-slide-to]', root).forEach((d) => (d.onclick = () => goSlide(Number(d.dataset.slideTo))));
+    if (sliderList.length > 1) {
+      state.homeSlideTimer = setInterval(() => {
+        if (state.activeTab === 'home') goSlide(state.homeSlideIdx + 1);
+      }, 3600);
+    }
     applyFeatureFlags(state.features);
+  }
+
+  function socialButtonsHtml(c = {}) {
+    const pills = [];
+    const waDigits = String(c.whatsapp || '').replace(/\D/g, '');
+    const waText = encodeURIComponent(c.whatsapp_message || 'Namaste FaithConnect! I have a question.');
+    if (waDigits) {
+      pills.push(`<a class="social-pill social-pill-whatsapp" href="https://wa.me/${waDigits}?text=${waText}" target="_blank" rel="noopener">WhatsApp</a>`);
+    } else {
+      pills.push(`<button type="button" class="social-pill social-pill-whatsapp" data-unconfigured-social="whatsapp">WhatsApp</button>`);
+    }
+    const ig = String(c.instagram_url || '').trim();
+    if (ig && /^https?:\/\//i.test(ig)) {
+      pills.push(`<a class="social-pill social-pill-instagram" href="${esc(ig)}" target="_blank" rel="noopener">${esc(c.instagram_handle || 'Instagram')}</a>`);
+    } else {
+      pills.push(`<button type="button" class="social-pill social-pill-instagram" data-unconfigured-social="instagram">${esc(c.instagram_handle || 'Instagram')}</button>`);
+    }
+    if (c.youtube_url && /^https?:\/\//i.test(c.youtube_url)) {
+      pills.push(`<a class="social-pill social-pill-youtube" href="${esc(c.youtube_url)}" target="_blank" rel="noopener">YouTube</a>`);
+    }
+    if (c.facebook_url && /^https?:\/\//i.test(c.facebook_url)) {
+      pills.push(`<a class="social-pill social-pill-facebook" href="${esc(c.facebook_url)}" target="_blank" rel="noopener">Facebook</a>`);
+    }
+    if (c.phone) {
+      pills.push(`<a class="social-pill social-pill-phone" href="tel:${esc(String(c.phone).replace(/[^\d+]/g, ''))}">Call ${esc(c.phone)}</a>`);
+    }
+    if (c.email) {
+      pills.push(`<a class="social-pill social-pill-email" href="mailto:${esc(c.email)}">Email</a>`);
+    }
+    return pills.join('');
+  }
+
+  function openContactModal() {
+    const c = (state.pageConfigs && state.pageConfigs.contact) || {};
+    const supportEmail = c.email || 'the0007clock@gmail.com';
+    const isAdmin = state.user && ['master_admin', 'sub_admin'].includes(state.user.role);
+    const missingLinks = !c.whatsapp || !c.instagram_url;
+    showModal(`
+      <h2>${esc(c.heading || 'Contact Us')}</h2>
+      <p class="muted" style="margin-bottom:12px">${esc(c.subtitle || 'Have a question about bookings, sacred spaces, vendors, or orders? Reach our team anytime.')}</p>
+      <div class="social-pills" style="margin-bottom:14px">${socialButtonsHtml(c)}</div>
+      <div class="lock-note" style="margin-bottom:14px">
+        <div><strong>Support Email:</strong> <a href="mailto:${esc(supportEmail)}" style="color:var(--accent-deep);font-weight:700">${esc(supportEmail)}</a></div>
+        ${c.phone ? `<div style="margin-top:4px"><strong>Phone:</strong> ${esc(c.phone)}</div>` : ''}
+        <div class="muted" style="font-size:0.82rem;margin-top:4px">Hours: ${esc(c.hours || '8:00 AM – 9:00 PM IST (Mon–Sun)')}</div>
+        ${isAdmin && missingLinks ? '<div style="margin-top:6px;font-size:0.8rem;color:var(--accent-deep)"><strong>Admin Tip:</strong> Add your real WhatsApp number & Instagram link in <em>Admin → Pages Studio → Contact & Social</em>.</div>' : ''}
+      </div>
+      <form id="contact-form" class="form-grid">
+        <label>Your Name <input name="name" value="${esc(state.user?.name || '')}" required></label>
+        <label>Email or Phone <input name="contact" value="${esc(state.user?.email || state.user?.phone || '')}" required></label>
+        <label class="full">Message <textarea name="message" rows="3" placeholder="How can we help you?" required></textarea></label>
+        <button type="submit" class="btn btn-primary full">Send Message via Email</button>
+      </form>
+    `);
+    $$('[data-unconfigured-social]').forEach((b) => (b.onclick = () => {
+      toast(isAdmin
+        ? `Add your real ${b.dataset.unconfiguredSocial} link inside Admin → Pages Studio → Contact & Social.`
+        : `${b.dataset.unconfiguredSocial} link will be added soon — use Email below!`, 'info');
+    }));
+    $('#contact-form').onsubmit = (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const subj = encodeURIComponent(`FaithConnect Support — ${fd.get('name')}`);
+      const body = encodeURIComponent(`From: ${fd.get('name')} (${fd.get('contact')})\n\n${fd.get('message')}`);
+      window.location.href = `mailto:${supportEmail}?subject=${subj}&body=${body}`;
+      closeModal();
+      toast('Opening your email app to send your message!', 'success');
+    };
   }
 
   function switchTab(tab) {
@@ -1119,16 +1245,28 @@
     voyager: {
       url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
       attr: '&copy; OpenStreetMap &copy; CARTO',
+      subdomains: 'abcd',
+    },
+    street: {
+      url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      attr: '&copy; OpenStreetMap',
+      subdomains: 'abc',
     },
     positron: {
       url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
       attr: '&copy; OpenStreetMap &copy; CARTO',
+      subdomains: 'abcd',
     },
     dark: {
       url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
       attr: '&copy; OpenStreetMap &copy; CARTO',
+      subdomains: 'abcd',
     },
   };
+
+  function googleMapsUrl(lat, lng) {
+    return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(lat)},${encodeURIComponent(lng)}`;
+  }
 
   function setMapStyle(styleKey) {
     const key = MAP_TILES[styleKey] ? styleKey : 'voyager';
@@ -1139,15 +1277,16 @@
     const cfg = MAP_TILES[key];
     state.tileLayer = L.tileLayer(cfg.url, {
       attribution: cfg.attr,
-      subdomains: 'abcd',
-      maxZoom: 20,
+      subdomains: cfg.subdomains || 'abc',
+      maxZoom: 19,
       minZoom: 2,
     }).addTo(state.map);
   }
 
   function ensureMap() {
     if (!state.map && window.L) {
-      state.map = L.map('map', { zoomControl: true, worldCopyJump: true, minZoom: 2 }).setView([state.location.lat, state.location.lng], 13);
+      state.map = L.map('map', { zoomControl: false, worldCopyJump: true, minZoom: 2 }).setView([state.location.lat, state.location.lng], 13);
+      L.control.zoom({ position: 'bottomright' }).addTo(state.map);
       setMapStyle(localStorage.getItem('fc_map_style') || 'voyager');
 
       $$('[data-map-style]').forEach((btn) => {
@@ -1156,20 +1295,8 @@
       const locBtn = $('#btn-map-locate');
       if (locBtn) {
         locBtn.onclick = () => {
-          if (navigator.geolocation) {
-            navigator.geolocation.getCurrentPosition(
-              (pos) => {
-                state.location = { lat: pos.coords.latitude, lng: pos.coords.longitude, label: 'Your GPS location' };
-                $('#location-pill').textContent = state.location.label;
-                state.map.flyTo([state.location.lat, state.location.lng], 14, { duration: 0.9 });
-                renderPlaces();
-                toast('Centered on your live location!', 'success');
-              },
-              () => {
-                state.map.flyTo([state.location.lat, state.location.lng], 13, { duration: 0.8 });
-                toast('Location access blocked — showing default city center.');
-              }
-            );
+          if (window.__fcLocate) {
+            window.__fcLocate(true);
           } else {
             state.map.flyTo([state.location.lat, state.location.lng], 13, { duration: 0.8 });
           }
@@ -1181,25 +1308,72 @@
   function renderPlaces() {
     ensureMap();
     const t = getFaithText();
+    const radiusKm = Number(state.placeRadiusKm || 0);
+    $$('[data-radius-km]').forEach((b) => {
+      b.classList.toggle('active', Number(b.dataset.radiusKm) === radiusKm);
+      b.onclick = () => {
+        state.placeRadiusKm = Number(b.dataset.radiusKm);
+        renderPlaces();
+      };
+    });
+
+    const withDist = (state.data.places || [])
+      .map((p) => ({ ...p, _dist: haversineKm(state.location.lat, state.location.lng, p.lat, p.lng) }))
+      .sort((a, b) => a._dist - b._dist);
+    const withinRadius = radiusKm > 0 ? withDist.filter((p) => p._dist <= radiusKm) : withDist;
+    const usedFallback = radiusKm > 0 && withinRadius.length === 0 && withDist.length > 0;
+    const displayList = usedFallback ? withDist : withinRadius;
+
     if (state.map) {
       state.markers.forEach((m) => state.map.removeLayer(m));
       state.markers = [];
       const userIcon = L.divIcon({ className: 'fc-map-pin-wrap', html: '<div class="fc-user-dot"></div>', iconSize: [16, 16], iconAnchor: [8, 8] });
       state.markers.push(L.marker([state.location.lat, state.location.lng], { icon: userIcon }).addTo(state.map).bindPopup(`<strong>Your Location</strong><br>${esc(state.location.label)}`));
+      if (radiusKm > 0 && !usedFallback) {
+        state.markers.push(
+          L.circle([state.location.lat, state.location.lng], {
+            radius: radiusKm * 1000,
+            color: '#d94e28',
+            weight: 1.5,
+            fillColor: '#d94e28',
+            fillOpacity: 0.08,
+          }).addTo(state.map)
+        );
+      }
     }
+
+    if ($('#places-count')) $('#places-count').textContent = String(displayList.length);
     const grid = $('#places-grid');
-    if (!state.data.places.length) {
-      grid.innerHTML = '<div class="panel-card"><p class="muted">No verified spaces added yet.</p></div>';
+    if (!displayList.length) {
+      grid.innerHTML = `<div class="panel-card" style="grid-column:1 / -1;text-align:center;padding:28px"><p class="muted">No verified spaces uploaded for this faith yet. Add one with exact Latitude & Longitude inside <em>Admin → Places</em>.</p></div>`;
       return;
     }
+
+    const fallbackNotice = usedFallback
+      ? `<div class="lock-note" style="grid-column:1 / -1;margin-bottom:4px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <span>No spaces uploaded within <strong>${radiusKm} km</strong> of <strong>${esc(state.location.label || 'your location')}</strong> yet — showing the <strong>nearest registered spaces</strong> automatically (closest is <strong>${displayList[0]._dist.toFixed(1)} km</strong> away).</span>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-show-all-inline">Show All</button>
+        </div>`
+      : '';
+
     const pinIcon = window.L ? L.divIcon({ className: 'fc-map-pin-wrap', html: '<div class="fc-map-pin"></div>', iconSize: [24, 28], iconAnchor: [12, 26], popupAnchor: [0, -24] }) : null;
-    grid.innerHTML = state.data.places.map((p) => {
-      const dist = haversineKm(state.location.lat, state.location.lng, p.lat, p.lng);
+    const bounds = [];
+    grid.innerHTML = fallbackNotice + displayList.map((p) => {
+      const dist = p._dist;
+      const gUrl = googleMapsUrl(p.lat, p.lng);
       if (state.map) {
+        bounds.push([p.lat, p.lng]);
         state.markers.push(
           L.marker([p.lat, p.lng], pinIcon ? { icon: pinIcon } : undefined)
             .addTo(state.map)
-            .bindPopup(`<strong>${esc(p.name)}</strong><br>${esc(p.event_name)} · ${esc(p.event_time)}<br><small>${dist.toFixed(1)} km away</small>`)
+            .bindPopup(`
+              <div style="min-width:190px">
+                <strong style="font-size:0.95rem">${esc(p.name)}</strong>
+                <div style="font-size:0.78rem;color:#5c5f68;margin:2px 0">${esc(p.event_name)} · ${esc(p.event_time)}</div>
+                <div style="font-size:0.78rem;font-weight:700;color:#b03818">${dist.toFixed(1)} km from you</div>
+                <a href="${gUrl}" target="_blank" rel="noopener" class="map-dir-btn" style="width:100%">Navigate in Google Maps &rarr;</a>
+              </div>
+            `)
         );
       }
       return `
@@ -1219,13 +1393,25 @@
               <span>${esc(p.event_name)} (${esc(p.event_time)})</span>
               <span class="countdown-time" data-place-id="${p.id}">${timeLeft(p.event_time, p.duration_min)}</span>
             </div>
-            <div class="card-actions" data-feature="feature_coupons">
-              <button class="btn btn-primary" data-checkin="${p.id}">${esc(t.checkinBtn)}</button>
+            <div class="card-actions">
+              <a href="${gUrl}" target="_blank" rel="noopener" class="btn btn-secondary">Directions</a>
+              <button class="btn btn-primary" data-feature="feature_coupons" data-checkin="${p.id}">${esc(t.checkinBtn)}</button>
             </div>
           </div>
         </article>
       `;
     }).join('');
+    if ($('#btn-show-all-inline')) $('#btn-show-all-inline').onclick = () => { state.placeRadiusKm = 0; renderPlaces(); };
+    if (state.map && bounds.length) {
+      try {
+        const allPts = [...bounds];
+        if (allPts.length === 1) {
+          state.map.setView(allPts[0], 13);
+        } else {
+          state.map.fitBounds(L.latLngBounds(allPts).pad(0.22), { maxZoom: 14 });
+        }
+      } catch {}
+    }
 
     applyFeatureFlags(state.features);
     $$('[data-checkin]', grid).forEach((btn) => { btn.onclick = () => handleCheckin(Number(btn.dataset.checkin)); });
@@ -2832,6 +3018,53 @@
       return;
     }
 
+    if (pageKey === 'contact') {
+      root.innerHTML = `
+        <div class="admin-toolbar">
+          <div>
+            <h2>Pages Studio · Contact & Social Links</h2>
+            <p class="muted">Set your real WhatsApp number, Instagram profile link, YouTube, Facebook, phone & email. Shown live on both Home Page and Contact Us modal.</p>
+          </div>
+          ${resetBtn}
+        </div>
+        ${lockHtml}
+        <div class="panel-card">
+          <div class="social-pills" style="margin-bottom:14px">${socialButtonsHtml(cfg)}</div>
+          <form id="page-studio-form" class="form-grid">
+            <label style="flex-direction:row;align-items:center;gap:8px" class="full">
+              <input type="checkbox" name="enabled" ${cfg.enabled !== false ? 'checked' : ''} ${canEdit ? '' : 'disabled'}> Show Connect With Us Strip on Home Page
+            </label>
+            <label class="full">Section Heading <input name="heading" value="${esc(cfg.heading || 'Connect With FaithConnect')}" ${canEdit ? '' : 'disabled'}></label>
+            <label class="full">Subtitle <textarea name="subtitle" rows="2" ${canEdit ? '' : 'disabled'}>${esc(cfg.subtitle || '')}</textarea></label>
+            <label>WhatsApp Number (with country code, e.g. 919876543210) <input name="whatsapp" value="${esc(cfg.whatsapp || '')}" placeholder="919876543210" ${canEdit ? '' : 'disabled'}></label>
+            <label>Pre-filled WhatsApp Greeting <input name="whatsapp_message" value="${esc(cfg.whatsapp_message || 'Namaste FaithConnect! I have a question.')}" ${canEdit ? '' : 'disabled'}></label>
+            <label>Instagram Profile URL <input name="instagram_url" value="${esc(cfg.instagram_url || '')}" placeholder="https://instagram.com/yourhandle" ${canEdit ? '' : 'disabled'}></label>
+            <label>Instagram Label / Handle <input name="instagram_handle" value="${esc(cfg.instagram_handle || '@faithconnect')}" placeholder="@faithconnect" ${canEdit ? '' : 'disabled'}></label>
+            <label>YouTube Channel URL (optional) <input name="youtube_url" value="${esc(cfg.youtube_url || '')}" placeholder="https://youtube.com/@..." ${canEdit ? '' : 'disabled'}></label>
+            <label>Facebook Page URL (optional) <input name="facebook_url" value="${esc(cfg.facebook_url || '')}" placeholder="https://facebook.com/..." ${canEdit ? '' : 'disabled'}></label>
+            <label>Support Email <input name="email" type="email" value="${esc(cfg.email || 'the0007clock@gmail.com')}" ${canEdit ? '' : 'disabled'}></label>
+            <label>Support Phone (optional) <input name="phone" value="${esc(cfg.phone || '')}" placeholder="+91 98765 43210" ${canEdit ? '' : 'disabled'}></label>
+            <label class="full">Support Hours <input name="hours" value="${esc(cfg.hours || '8:00 AM – 9:00 PM IST (Mon–Sun)')}" ${canEdit ? '' : 'disabled'}></label>
+            ${canEdit ? '<button type="submit" class="btn btn-primary full">Save & Publish Contact & Social Links Live</button>' : ''}
+          </form>
+        </div>`;
+      bindSaveAndReset((fd) => ({
+        enabled: fd.get('enabled') === 'on',
+        heading: fd.get('heading'),
+        subtitle: fd.get('subtitle'),
+        whatsapp: fd.get('whatsapp'),
+        whatsapp_message: fd.get('whatsapp_message'),
+        instagram_url: fd.get('instagram_url'),
+        instagram_handle: fd.get('instagram_handle'),
+        youtube_url: fd.get('youtube_url'),
+        facebook_url: fd.get('facebook_url'),
+        email: fd.get('email'),
+        phone: fd.get('phone'),
+        hours: fd.get('hours'),
+      }));
+      return;
+    }
+
     // Store / Clergy / Services generic header & banner editor
     const titleMap = { store: 'Store Header & Promo Strip', clergy: 'Pandit Ji / Clergy Header', services: 'Ceremony Packages Header' };
     root.innerHTML = `
@@ -3148,29 +3381,7 @@
     if ($('#drawer-contact-btn')) {
       $('#drawer-contact-btn').onclick = () => {
         closeSideMenu();
-        showModal(`
-          <h2>Contact Us</h2>
-          <p class="muted" style="margin-bottom:14px">Have a question about bookings, sacred spaces, vendors, or orders? Reach our team anytime.</p>
-          <div class="lock-note" style="margin-bottom:14px">
-            <div><strong>Support Email:</strong> <a href="mailto:the0007clock@gmail.com" style="color:var(--accent-deep);font-weight:700">the0007clock@gmail.com</a></div>
-            <div class="muted" style="font-size:0.82rem;margin-top:4px">Hours: 8:00 AM – 9:00 PM IST (Mon–Sun)</div>
-          </div>
-          <form id="contact-form" class="form-grid">
-            <label>Your Name <input name="name" value="${esc(state.user?.name || '')}" required></label>
-            <label>Email or Phone <input name="contact" value="${esc(state.user?.email || state.user?.phone || '')}" required></label>
-            <label class="full">Message <textarea name="message" rows="3" placeholder="How can we help you?" required></textarea></label>
-            <button type="submit" class="btn btn-primary full">Send Message via Email</button>
-          </form>
-        `);
-        $('#contact-form').onsubmit = (e) => {
-          e.preventDefault();
-          const fd = new FormData(e.target);
-          const subj = encodeURIComponent(`FaithConnect Support — ${fd.get('name')}`);
-          const body = encodeURIComponent(`From: ${fd.get('name')} (${fd.get('contact')})\n\n${fd.get('message')}`);
-          window.location.href = `mailto:the0007clock@gmail.com?subject=${subj}&body=${body}`;
-          closeModal();
-          toast('Opening your email app to send your message!', 'success');
-        };
+        openContactModal();
       };
     }
     if ($('#drawer-logout-btn')) $('#drawer-logout-btn').onclick = () => { closeSideMenu(); $('#btn-logout')?.click(); };

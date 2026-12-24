@@ -409,6 +409,8 @@ textarea { resize: vertical; min-height: 76px; }
 
 /* UTILITY & HEADER */
 .utility-bar {
+  position: relative;
+  z-index: 1110;
   background: #1d1b18;
   color: #f4efe6;
   padding: 7px 24px;
@@ -438,12 +440,12 @@ textarea { resize: vertical; min-height: 76px; }
 .link-pill:hover { background: rgba(255, 255, 255, 0.24); }
 
 .main-header {
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(8px);
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--line);
   position: sticky;
   top: 0;
-  z-index: 500;
+  z-index: 1100;
 }
 .header-inner {
   max-width: 1260px;
@@ -605,32 +607,52 @@ textarea { resize: vertical; min-height: 76px; }
   border-color: transparent;
 }
 
-/* MODERN MAP */
+/* MODERN MAP (Isolated stacking context — never collides with FaithConnect header!) */
 .map-card {
   position: relative;
+  z-index: 1;
+  isolation: isolate;
   background: var(--surface);
   border: 1.5px solid color-mix(in srgb, var(--accent) 18%, var(--line));
   border-radius: var(--radius-lg);
   overflow: hidden;
   box-shadow: 0 14px 34px rgba(22, 24, 29, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.8);
-  margin-bottom: 24px;
+  margin: 12px 0 24px;
 }
-#map { height: 370px; width: 100%; background: #eef1f5; }
+#map { height: 390px; width: 100%; background: #eef1f5; position: relative; z-index: 1; }
+.map-card .leaflet-top,
+.map-card .leaflet-bottom { z-index: 400; }
 .map-controls {
   position: absolute;
   top: 12px;
-  right: 12px;
-  z-index: 500;
+  left: 12px;
+  z-index: 450;
   display: flex;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
   padding: 5px;
   border-radius: 999px;
-  background: rgba(255, 252, 248, 0.9);
+  background: rgba(255, 252, 248, 0.94);
   backdrop-filter: blur(10px);
-  border: 1px solid rgba(22, 24, 29, 0.1);
-  box-shadow: 0 8px 22px rgba(22, 24, 29, 0.12);
+  border: 1px solid rgba(22, 24, 29, 0.12);
+  box-shadow: 0 8px 22px rgba(22, 24, 29, 0.14);
 }
+.map-dir-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  margin-top: 8px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  color: #fff !important;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-decoration: none !important;
+  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.28);
+}
+.map-dir-btn:hover { opacity: 0.94; }
 .map-chip {
   border: 0;
   background: transparent;
@@ -1795,6 +1817,120 @@ html[dir="rtl"] .side-link { text-align: right; }
   .home-hero { padding: 22px; }
   .home-quick-grid { grid-template-columns: 1fr; }
 }
+
+/* ============================================================
+   CONTACT & SOCIAL CONNECT STRIP (WhatsApp · Instagram · Email)
+   ============================================================ */
+.social-connect-card {
+  background: linear-gradient(135deg, var(--surface) 0%, var(--accent-soft) 100%);
+  border: 1.5px solid color-mix(in srgb, var(--accent) 24%, var(--line));
+  border-radius: var(--radius-lg);
+  padding: 22px 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  box-shadow: var(--shadow-sm);
+}
+.social-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.social-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  text-decoration: none;
+  border: 0;
+  cursor: pointer;
+  color: #fff;
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.16), 0 8px 18px rgba(0, 0, 0, 0.1);
+  transition: transform 0.14s ease, box-shadow 0.14s ease, opacity 0.14s ease;
+}
+.social-pill:hover { transform: translateY(-2px); opacity: 0.96; }
+.social-pill:active { transform: translateY(1px); }
+.social-pill-whatsapp { background: linear-gradient(135deg, #16a34a, #128c7e); }
+.social-pill-instagram { background: linear-gradient(135deg, #f58529, #dd2a7b 55%, #8134af); }
+.social-pill-youtube { background: linear-gradient(135deg, #ef4444, #b91c1c); }
+.social-pill-facebook { background: linear-gradient(135deg, #2563eb, #1d4ed8); }
+.social-pill-email { background: linear-gradient(135deg, #16181d, #374151); }
+.social-pill-phone { background: linear-gradient(135deg, var(--accent), var(--accent-deep)); }
+
+/* ============================================================
+   AUTO-MOVING GPS 15 KM NEARBY SLIDER (HOME PAGE)
+   ============================================================ */
+.gps-slider-wrap {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+}
+.gps-slider-track {
+  display: flex;
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.gps-slide {
+  min-width: 100%;
+  position: relative;
+  height: 220px;
+  overflow: hidden;
+}
+.gps-slide img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.gps-slide-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(22, 24, 29, 0.1) 0%, rgba(22, 24, 29, 0.82) 100%);
+  color: #fff;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.gps-slide-badge {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  background: rgba(217, 78, 40, 0.92);
+  color: #fff;
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+.gps-slider-dots {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+.gps-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--line);
+  cursor: pointer;
+  padding: 0;
+  transition: width 0.2s ease, background 0.2s ease;
+}
+.gps-dot.active {
+  width: 22px;
+  background: var(--accent);
+}
+
+
 
 
 
