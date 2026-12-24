@@ -1072,7 +1072,7 @@
             </div>
             <div class="social-pills">
               ${socialButtonsHtml(c)}
-              <button type="button" class="social-pill social-pill-phone" id="home-open-contact">Message Us</button>
+              <button type="button" class="social-pill social-pill-phone" id="home-open-contact"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Message Us</span></button>
             </div>
           </div>`;
       })()}
@@ -1101,32 +1101,41 @@
     applyFeatureFlags(state.features);
   }
 
+  const SOCIAL_ICONS = {
+    whatsapp: `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M20.52 3.48A11.86 11.86 0 0 0 12.06 0C5.49 0 .14 5.35.14 11.92c0 2.1.55 4.15 1.59 5.96L0 24l6.28-1.65a11.88 11.88 0 0 0 5.78 1.48h.01c6.57 0 11.92-5.35 11.92-11.92 0-3.18-1.24-6.17-3.47-8.43zm-8.46 18.33h-.01a9.87 9.87 0 0 1-5.03-1.38l-.36-.21-3.73.98.99-3.64-.24-.37a9.85 9.85 0 0 1-1.51-5.27c0-5.45 4.44-9.89 9.9-9.89 2.64 0 5.13 1.03 6.99 2.9a9.82 9.82 0 0 1 2.9 7c0 5.45-4.44 9.88-9.9 9.88zm5.43-7.4c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.16-.17.2-.35.22-.64.07-.3-.15-1.26-.46-2.39-1.48-.88-.79-1.48-1.76-1.65-2.06-.17-.3-.02-.46.13-.6.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.61-.92-2.21-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48 0 1.46 1.07 2.88 1.21 3.07.15.2 2.1 3.2 5.08 4.49.71.31 1.26.49 1.69.63.71.22 1.36.19 1.87.12.57-.09 1.76-.72 2.01-1.41.25-.7.25-1.29.17-1.41-.07-.13-.27-.2-.57-.35z"/></svg>`,
+    instagram: `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 2.16c3.2 0 3.58.01 4.85.07 1.17.05 1.8.25 2.23.41.56.22.96.48 1.38.9.42.42.68.82.9 1.38.16.43.36 1.06.41 2.23.06 1.27.07 1.65.07 4.85s-.01 3.58-.07 4.85c-.05 1.17-.25 1.8-.41 2.23-.22.56-.48.96-.9 1.38-.42.42-.82.68-1.38.9-.43.16-1.06.36-2.23.41-1.27.06-1.65.07-4.85.07s-3.58-.01-4.85-.07c-1.17-.05-1.8-.25-2.23-.41a3.7 3.7 0 0 1-1.38-.9 3.7 3.7 0 0 1-.9-1.38c-.16-.43-.36-1.06-.41-2.23C2.17 15.58 2.16 15.2 2.16 12s.01-3.58.07-4.85c.05-1.17.25-1.8.41-2.23.22-.56.48-.96.9-1.38.42-.42.82-.68 1.38-.9.43-.16 1.06-.36 2.23-.41 1.27-.06 1.65-.07 4.85-.07M12 0C8.74 0 8.33.01 7.05.07 5.78.13 4.9.33 4.14.63c-.79.3-1.46.72-2.13 1.38A5.88 5.88 0 0 0 .63 4.14C.33 4.9.13 5.78.07 7.05.01 8.33 0 8.74 0 12s.01 3.67.07 4.95c.06 1.27.26 2.15.56 2.91.3.79.72 1.46 1.38 2.13a5.88 5.88 0 0 0 2.13 1.38c.76.3 1.64.5 2.91.56C8.33 23.99 8.74 24 12 24s3.67-.01 4.95-.07c1.27-.06 2.15-.26 2.91-.56a5.88 5.88 0 0 0 2.13-1.38 5.88 5.88 0 0 0 1.38-2.13c.3-.76.5-1.64.56-2.91.06-1.28.07-1.69.07-4.95s-.01-3.67-.07-4.95c-.06-1.27-.26-2.15-.56-2.91a5.88 5.88 0 0 0-1.38-2.13A5.88 5.88 0 0 0 19.86.63c-.76-.3-1.64-.5-2.91-.56C15.67.01 15.26 0 12 0zm0 5.84a6.16 6.16 0 1 0 0 12.32 6.16 6.16 0 0 0 0-12.32zM12 16a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm6.41-11.85a1.44 1.44 0 1 0 0 2.88 1.44 1.44 0 0 0 0-2.88z"/></svg>`,
+    youtube: `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M23.5 6.2a3.02 3.02 0 0 0-2.12-2.14C19.51 3.55 12 3.55 12 3.55s-7.51 0-9.38.51A3.02 3.02 0 0 0 .5 6.2C0 8.08 0 12 0 12s0 3.92.5 5.8a3.02 3.02 0 0 0 2.12 2.14c1.87.51 9.38.51 9.38.51s7.51 0 9.38-.51a3.02 3.02 0 0 0 2.12-2.14C24 15.92 24 12 24 12s0-3.92-.5-5.8zM9.6 15.57V8.43L15.82 12 9.6 15.57z"/></svg>`,
+    facebook: `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M24 12.07C24 5.41 18.63 0 12 0S0 5.41 0 12.07c0 6.02 4.39 11.01 10.13 11.93v-8.44H7.08v-3.49h3.05V9.41c0-3.02 1.79-4.69 4.53-4.69 1.31 0 2.68.24 2.68.24v2.97h-1.51c-1.49 0-1.95.93-1.95 1.89v2.25h3.32l-.53 3.49h-2.79v8.44C19.61 23.08 24 18.09 24 12.07z"/></svg>`,
+    gmail: `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M22.5 6.8v11.7c0 .8-.7 1.5-1.5 1.5h-2.5V10.7L12 15.6l-6.5-4.9V20H3c-.8 0-1.5-.7-1.5-1.5V6.8c0-1.2 1.4-1.9 2.4-1.2L5.5 6.8 12 11.7l6.5-4.9 1.6-1.2c1-.7 2.4 0 2.4 1.2z"/><path fill="#34A853" d="M18.5 20H21c.8 0 1.5-.7 1.5-1.5V10l-4 3v7z"/><path fill="#FBBC05" d="M1.5 10v8.5c0 .8.7 1.5 1.5 1.5h2.5v-7l-4-3z"/><path fill="#EA4335" d="M18.5 6.8L12 11.7 5.5 6.8 3.9 5.6C2.9 4.9 1.5 5.6 1.5 6.8V10l4 3 6.5 4.9 6.5-4.9 4-3V6.8c0-1.2-1.4-1.9-2.4-1.2l-1.6 1.2z"/></svg>`,
+    phone: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z"/></svg>`,
+  };
+
   function socialButtonsHtml(c = {}) {
     const pills = [];
     const waDigits = String(c.whatsapp || '').replace(/\D/g, '');
     const waText = encodeURIComponent(c.whatsapp_message || 'Namaste FaithConnect! I have a question.');
     if (waDigits) {
-      pills.push(`<a class="social-pill social-pill-whatsapp" href="https://wa.me/${waDigits}?text=${waText}" target="_blank" rel="noopener">WhatsApp</a>`);
+      pills.push(`<a class="social-pill social-pill-whatsapp" href="https://wa.me/${waDigits}?text=${waText}" target="_blank" rel="noopener">${SOCIAL_ICONS.whatsapp}<span>WhatsApp</span></a>`);
     } else {
-      pills.push(`<button type="button" class="social-pill social-pill-whatsapp" data-unconfigured-social="whatsapp">WhatsApp</button>`);
+      pills.push(`<button type="button" class="social-pill social-pill-whatsapp" data-unconfigured-social="whatsapp">${SOCIAL_ICONS.whatsapp}<span>WhatsApp</span></button>`);
     }
     const ig = String(c.instagram_url || '').trim();
     if (ig && /^https?:\/\//i.test(ig)) {
-      pills.push(`<a class="social-pill social-pill-instagram" href="${esc(ig)}" target="_blank" rel="noopener">${esc(c.instagram_handle || 'Instagram')}</a>`);
+      pills.push(`<a class="social-pill social-pill-instagram" href="${esc(ig)}" target="_blank" rel="noopener">${SOCIAL_ICONS.instagram}<span>${esc(c.instagram_handle || 'Instagram')}</span></a>`);
     } else {
-      pills.push(`<button type="button" class="social-pill social-pill-instagram" data-unconfigured-social="instagram">${esc(c.instagram_handle || 'Instagram')}</button>`);
+      pills.push(`<button type="button" class="social-pill social-pill-instagram" data-unconfigured-social="instagram">${SOCIAL_ICONS.instagram}<span>${esc(c.instagram_handle || 'Instagram')}</span></button>`);
     }
     if (c.youtube_url && /^https?:\/\//i.test(c.youtube_url)) {
-      pills.push(`<a class="social-pill social-pill-youtube" href="${esc(c.youtube_url)}" target="_blank" rel="noopener">YouTube</a>`);
+      pills.push(`<a class="social-pill social-pill-youtube" href="${esc(c.youtube_url)}" target="_blank" rel="noopener">${SOCIAL_ICONS.youtube}<span>YouTube</span></a>`);
     }
     if (c.facebook_url && /^https?:\/\//i.test(c.facebook_url)) {
-      pills.push(`<a class="social-pill social-pill-facebook" href="${esc(c.facebook_url)}" target="_blank" rel="noopener">Facebook</a>`);
+      pills.push(`<a class="social-pill social-pill-facebook" href="${esc(c.facebook_url)}" target="_blank" rel="noopener">${SOCIAL_ICONS.facebook}<span>Facebook</span></a>`);
     }
     if (c.phone) {
-      pills.push(`<a class="social-pill social-pill-phone" href="tel:${esc(String(c.phone).replace(/[^\d+]/g, ''))}">Call ${esc(c.phone)}</a>`);
+      pills.push(`<a class="social-pill social-pill-phone" href="tel:${esc(String(c.phone).replace(/[^\d+]/g, ''))}">${SOCIAL_ICONS.phone}<span>${esc(c.phone)}</span></a>`);
     }
     if (c.email) {
-      pills.push(`<a class="social-pill social-pill-email" href="mailto:${esc(c.email)}">Email</a>`);
+      pills.push(`<a class="social-pill social-pill-email" href="mailto:${esc(c.email)}">${SOCIAL_ICONS.gmail}<span>${esc(c.email)}</span></a>`);
     }
     return pills.join('');
   }

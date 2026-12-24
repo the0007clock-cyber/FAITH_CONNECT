@@ -1859,8 +1859,13 @@ html[dir="rtl"] .side-link { text-align: right; }
 .social-pill-instagram { background: linear-gradient(135deg, #f58529, #dd2a7b 55%, #8134af); }
 .social-pill-youtube { background: linear-gradient(135deg, #ef4444, #b91c1c); }
 .social-pill-facebook { background: linear-gradient(135deg, #2563eb, #1d4ed8); }
-.social-pill-email { background: linear-gradient(135deg, #16181d, #374151); }
+.social-pill-email {
+  background: #ffffff;
+  color: #16181d;
+  border: 1.5px solid #dadce0;
+}
 .social-pill-phone { background: linear-gradient(135deg, var(--accent), var(--accent-deep)); }
+.social-pill svg { flex-shrink: 0; display: block; }
 
 /* ============================================================
    AUTO-MOVING GPS 15 KM NEARBY SLIDER (HOME PAGE)
