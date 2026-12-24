@@ -241,6 +241,14 @@ function initSchema() {
       address TEXT NOT NULL DEFAULT '',
       payment_mode TEXT NOT NULL DEFAULT 'COD',
       status TEXT NOT NULL DEFAULT 'placed',
+      tracking_id TEXT NOT NULL DEFAULT '',
+      courier TEXT NOT NULL DEFAULT '',
+      est_delivery TEXT NOT NULL DEFAULT '',
+      status_note TEXT NOT NULL DEFAULT '',
+      cancel_reason TEXT NOT NULL DEFAULT '',
+      cancelled_at TEXT,
+      timeline_json TEXT NOT NULL DEFAULT '[]',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
@@ -367,6 +375,22 @@ function initSchema() {
   const essCols = db.prepare('PRAGMA table_info(essentials)').all().map((c) => c.name);
   if (!essCols.includes('vendor_id')) {
     db.exec('ALTER TABLE essentials ADD COLUMN vendor_id INTEGER;');
+  }
+  const ordCols = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
+  const ordMigrations = [
+    ['tracking_id', "TEXT NOT NULL DEFAULT ''"],
+    ['courier', "TEXT NOT NULL DEFAULT ''"],
+    ['est_delivery', "TEXT NOT NULL DEFAULT ''"],
+    ['status_note', "TEXT NOT NULL DEFAULT ''"],
+    ['cancel_reason', "TEXT NOT NULL DEFAULT ''"],
+    ['cancelled_at', 'TEXT'],
+    ['timeline_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['updated_at', 'TEXT'],
+  ];
+  for (const [colName, colDef] of ordMigrations) {
+    if (!ordCols.includes(colName)) {
+      db.exec(`ALTER TABLE orders ADD COLUMN ${colName} ${colDef};`);
+    }
   }
 
   // Idempotent feature flag defaults (all ON by default, toggleable anytime by Master Admin!)

@@ -302,6 +302,36 @@
     });
   }
 
+  function formatIST(val) {
+    if (!val) return '—';
+    try {
+      const raw = String(val).trim();
+      const iso = raw.includes('T') ? raw : (raw.replace(' ', 'T') + (raw.endsWith('Z') ? '' : 'Z'));
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return raw;
+      return d.toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: true,
+      }) + ' IST';
+    } catch {
+      return String(val);
+    }
+  }
+
+  function formatDuration(ms) {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const h = String(Math.floor(total / 3600)).padStart(2, '0');
+    const m = String(Math.floor((total % 3600) / 60)).padStart(2, '0');
+    const sec = String(total % 60).padStart(2, '0');
+    return `${h}:${m}:${sec}`;
+  }
+
   function toast(msg, type = 'info') {
     const el = document.createElement('div');
     el.className = `toast ${type}`;
@@ -533,6 +563,18 @@
         if (Array.isArray(data.methods)) {
           state.paymentMethods = data.methods;
           renderPaymentDropdown();
+        }
+      } catch {}
+    });
+
+    es.addEventListener('order_status_updated', async (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (state.user && Number(data.user_id) === Number(state.user.id)) {
+          const res = await api('/api/orders/mine');
+          state.myOrders = res.orders || [];
+          renderAccount();
+          toast(`Order #${data.order_id} updated → ${data.status}`, 'success');
         }
       } catch {}
     });
@@ -1909,16 +1951,167 @@
     $$('[data-book-service]', grid).forEach((b) => (b.onclick = () => openBookingModal(null, Number(b.dataset.bookService))));
   }
 
+  const ORDER_STEPS = ['placed', 'packed', 'shipped', 'delivered'];
+  const ORDER_STEP_LABELS = { placed: 'Placed', packed: 'Packed', shipped: 'Shipped', delivered: 'Delivered', cancelled: 'Cancelled' };
+  function orderStatusClass(st) {
+    if (st === 'delivered') return 'green';
+    if (st === 'cancelled') return 'red';
+    return 'accent';
+  }
+
+  function openTrackOrderModal(order) {
+    const isCancelled = order.status === 'cancelled';
+    const curIdx = ORDER_STEPS.indexOf(order.status);
+    const timeline = Array.isArray(order.timeline) && order.timeline.length ? order.timeline : [{ status: order.status, note: 'Order recorded.', at: order.created_at }];
+    openModal(`
+      <div class="modal-head">
+        <h3>Track Order #${order.id}</h3>
+        <button class="modal-close" data-close>×</button>
+      </div>
+      <div class="track-summary-box">
+        <div>
+          <span class="muted" style="font-size:0.78rem">Tracking ID</span>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <strong style="font-family:monospace;font-size:1.02rem">${esc(order.tracking_id || ('FC-' + order.id))}</strong>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-track">Copy</button>
+          </div>
+        </div>
+        <span class="tag ${orderStatusClass(order.status)}">${esc(ORDER_STEP_LABELS[order.status] || order.status)}</span>
+      </div>
+      <div class="track-meta-grid">
+        <div><span class="muted">Courier</span><strong>${esc(order.courier || 'Assigning partner')}</strong></div>
+        <div><span class="muted">Est. Delivery</span><strong>${esc(order.est_delivery || '3–5 business days')}</strong></div>
+        <div><span class="muted">Payment</span><strong>${esc(order.payment_mode)} · ₹${order.total}</strong></div>
+        <div><span class="muted">Last Updated (IST)</span><strong>${esc(formatIST(order.updated_at || order.created_at))}</strong></div>
+      </div>
+      ${isCancelled ? `<div class="lock-note" style="margin:12px 0;border-color:rgba(190,18,60,0.35);background:#fff1f2;color:#9f1239"><strong>Order Cancelled</strong>${order.cancel_reason ? ` — ${esc(order.cancel_reason)}` : ''}</div>` : `
+        <div class="order-steps" style="margin:14px 0">
+          ${ORDER_STEPS.map((st, idx) => `
+            <div class="order-step ${idx <= curIdx ? 'done' : ''} ${idx === curIdx ? 'current' : ''}">
+              <span class="order-step-dot">${idx <= curIdx ? '✓' : idx + 1}</span>
+              <small>${ORDER_STEP_LABELS[st]}</small>
+            </div>
+          `).join('')}
+        </div>
+      `}
+      <div style="margin-top:12px">
+        <strong style="font-size:0.9rem">Live Status Timeline (India Time)</strong>
+        <div class="track-timeline">
+          ${timeline.slice().reverse().map((ev) => `
+            <div class="track-ev ${ev.status === 'cancelled' ? 'cancelled' : ''}">
+              <div class="track-ev-dot"></div>
+              <div>
+                <strong>${esc(ORDER_STEP_LABELS[ev.status] || ev.status)}</strong>
+                <div class="muted" style="font-size:0.82rem">${esc(ev.note || '')}</div>
+                <small class="muted">${esc(formatIST(ev.at))}${ev.actor ? ` · ${esc(ev.actor)}` : ''}</small>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+      <div style="margin-top:12px;font-size:0.84rem" class="muted">
+        <strong>Items:</strong> ${(order.items || []).map((i) => `${esc(i.name)} (${esc(i.quality)}) ×${i.qty}`).join(', ')}<br>
+        <strong>Address:</strong> ${esc(order.address || '—')}
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap">
+        ${order.can_cancel ? `<button class="btn btn-danger btn-sm" id="btn-modal-cancel-ord">Cancel This Order</button>` : ''}
+        <button class="btn btn-secondary btn-sm" data-close>Close</button>
+      </div>
+    `);
+    $('#btn-copy-track')?.addEventListener('click', () => {
+      navigator.clipboard?.writeText(order.tracking_id || `FC-${order.id}`).then(() => toast('Tracking ID copied!', 'success')).catch(() => {});
+    });
+    $('#btn-modal-cancel-ord')?.addEventListener('click', () => openCancelOrderModal(order));
+  }
+
+  function openCancelOrderModal(order) {
+    openModal(`
+      <div class="modal-head">
+        <h3>Cancel Order #${order.id}?</h3>
+        <button class="modal-close" data-close>×</button>
+      </div>
+      <p class="muted" style="margin-bottom:10px">Order #${order.id} (₹${order.total}) will be marked cancelled immediately. You can select or type a reason below.</p>
+      <label>Reason (optional)
+        <select id="cancel-reason-pick">
+          <option value="Ordered by mistake">Ordered by mistake</option>
+          <option value="Changed mind / not needed">Changed mind / not needed</option>
+          <option value="Delivery taking too long">Delivery taking too long</option>
+          <option value="Found a better price">Found a better price</option>
+          <option value="Wrong address / phone number">Wrong address / phone number</option>
+          <option value="other">Other reason</option>
+        </select>
+      </label>
+      <label id="cancel-reason-other-wrap" class="hidden" style="margin-top:8px">Custom Reason
+        <input type="text" id="cancel-reason-other" maxlength="200" placeholder="Enter reason...">
+      </label>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+        <button class="btn btn-secondary btn-sm" data-close>Keep Order</button>
+        <button class="btn btn-danger btn-sm" id="btn-confirm-cancel-ord">Confirm Cancellation</button>
+      </div>
+    `);
+    $('#cancel-reason-pick').onchange = (e) => {
+      $('#cancel-reason-other-wrap').classList.toggle('hidden', e.target.value !== 'other');
+    };
+    $('#btn-confirm-cancel-ord').onclick = async () => {
+      const sel = $('#cancel-reason-pick').value;
+      const reason = sel === 'other' ? ($('#cancel-reason-other').value.trim() || 'Cancelled by customer') : sel;
+      try {
+        await api(`/api/orders/${order.id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) });
+        closeModal();
+        const res = await api('/api/orders/mine');
+        state.myOrders = res.orders || [];
+        renderAccount();
+        toast(`Order #${order.id} cancelled.`, 'success');
+      } catch (err) {
+        toast(err.message || 'Could not cancel order.', 'error');
+      }
+    };
+  }
+
+  function openRescheduleBookingModal(bk) {
+    openModal(`
+      <div class="modal-head">
+        <h3>Reschedule Booking #${bk.id}</h3>
+        <button class="modal-close" data-close>×</button>
+      </div>
+      <p class="muted" style="margin-bottom:10px">${esc(bk.service_name)} · ${esc(bk.clergy_name)}</p>
+      <label>New Date <input type="date" id="resched-date" value="${esc(bk.booking_date)}" required></label>
+      <label style="margin-top:8px">New Time <input type="time" id="resched-time" value="${esc(bk.booking_time)}" required></label>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+        <button class="btn btn-secondary btn-sm" data-close>Close</button>
+        <button class="btn btn-primary btn-sm" id="btn-save-resched">Save New Slot</button>
+      </div>
+    `);
+    $('#btn-save-resched').onclick = async () => {
+      const booking_date = $('#resched-date').value;
+      const booking_time = $('#resched-time').value;
+      try {
+        await api(`/api/bookings/${bk.id}/reschedule`, { method: 'PATCH', body: JSON.stringify({ booking_date, booking_time }) });
+        closeModal();
+        const res = await api('/api/bookings/mine');
+        state.myBookings = res.bookings || [];
+        renderAccount();
+        toast(`Booking #${bk.id} rescheduled!`, 'success');
+      } catch (err) {
+        toast(err.message || 'Reschedule failed.', 'error');
+      }
+    };
+  }
+
   function renderAccount() {
     $('#my-bookings-list').innerHTML = state.myBookings.length ? state.myBookings.map((b) => `
-      <div class="list-item">
-        <div>
+      <div class="list-item order-card">
+        <div style="flex:1;min-width:200px">
           <strong>${esc(b.service_name)}</strong>
           <div class="muted">${esc(b.clergy_name)} · ${esc(b.booking_date)} at ${esc(b.booking_time)}</div>
+          <div class="muted" style="font-size:0.75rem;margin-top:2px">Booked: ${esc(formatIST(b.created_at))}</div>
         </div>
         <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px">
-          <span class="tag ${b.status === 'completed' ? 'green' : 'accent'}">${esc(b.status)}</span>
-          ${b.clergy_id && !b.reviewed ? `<button class="btn btn-secondary btn-sm" data-rate-booking="${b.id}|${b.clergy_id}|${esc(b.service_name)}">Rate Now</button>` : ''}
+          <span class="tag ${b.status === 'completed' ? 'green' : (b.status === 'cancelled' ? 'red' : 'accent')}">${esc(b.status)}</span>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+            ${['pending', 'confirmed'].includes(b.status) ? `<button class="btn btn-secondary btn-sm" data-resched-bk="${b.id}">Reschedule</button><button class="btn btn-danger btn-sm" data-cancel-bk="${b.id}">Cancel</button>` : ''}
+            ${b.clergy_id && !b.reviewed && b.status !== 'cancelled' ? `<button class="btn btn-secondary btn-sm" data-rate-booking="${b.id}|${b.clergy_id}|${esc(b.service_name)}">Rate Now</button>` : ''}
+          </div>
         </div>
       </div>
     `).join('') : '<p class="muted">No ceremony bookings yet.</p>';
@@ -1926,16 +2119,62 @@
       const [bkId, cId, sName] = btn.dataset.rateBooking.split('|');
       openRateModal(Number(cId), Number(bkId), sName);
     }));
+    $$('[data-resched-bk]').forEach((btn) => (btn.onclick = () => {
+      const bk = state.myBookings.find((x) => Number(x.id) === Number(btn.dataset.reschedBk));
+      if (bk) openRescheduleBookingModal(bk);
+    }));
+    $$('[data-cancel-bk]').forEach((btn) => (btn.onclick = async () => {
+      const id = Number(btn.dataset.cancelBk);
+      if (!confirm(`Cancel booking #${id}?`)) return;
+      try {
+        await api(`/api/bookings/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason: 'Cancelled by customer' }) });
+        const res = await api('/api/bookings/mine');
+        state.myBookings = res.bookings || [];
+        renderAccount();
+        toast(`Booking #${id} cancelled.`, 'success');
+      } catch (err) {
+        toast(err.message || 'Could not cancel booking.', 'error');
+      }
+    }));
 
-    $('#my-orders-list').innerHTML = state.myOrders.length ? state.myOrders.map((o) => `
-      <div class="list-item">
-        <div>
-          <strong>Order #${o.id} · ₹${o.total}</strong>
-          <div class="muted" style="font-size:0.82rem">${(o.items || []).map((i) => `${esc(i.name)} (${esc(i.quality)}) ×${i.qty}`).join(', ')} · ${esc(o.payment_mode)}</div>
+    $('#my-orders-list').innerHTML = state.myOrders.length ? state.myOrders.map((o) => {
+      const curIdx = ORDER_STEPS.indexOf(o.status);
+      const isCancelled = o.status === 'cancelled';
+      return `
+      <div class="order-card">
+        <div class="order-card-head">
+          <div>
+            <strong>Order #${o.id} · ₹${o.total}</strong>
+            <span class="track-chip">${esc(o.tracking_id || ('FC-' + o.id))}</span>
+            <div class="muted" style="font-size:0.82rem;margin-top:3px">${(o.items || []).map((i) => `${esc(i.name)} (${esc(i.quality)}) ×${i.qty}`).join(', ')} · ${esc(o.payment_mode)}</div>
+            <div class="muted" style="font-size:0.75rem;margin-top:2px">Ordered: ${esc(formatIST(o.created_at))}${o.est_delivery && !isCancelled ? ` · Est. Delivery: ${esc(o.est_delivery)}` : ''}${o.courier ? ` · ${esc(o.courier)}` : ''}</div>
+          </div>
+          <span class="tag ${orderStatusClass(o.status)}">${esc(ORDER_STEP_LABELS[o.status] || o.status)}</span>
         </div>
-        <span class="tag accent">${esc(o.status)}</span>
-      </div>
-    `).join('') : '<p class="muted">No store orders yet.</p>';
+        ${isCancelled ? `<div class="muted" style="font-size:0.8rem;color:var(--danger);margin-top:6px">Cancelled${o.cancel_reason ? `: ${esc(o.cancel_reason)}` : ''}</div>` : `
+          <div class="order-steps">
+            ${ORDER_STEPS.map((st, idx) => `
+              <div class="order-step ${idx <= curIdx ? 'done' : ''} ${idx === curIdx ? 'current' : ''}">
+                <span class="order-step-dot">${idx <= curIdx ? '✓' : idx + 1}</span>
+                <small>${ORDER_STEP_LABELS[st]}</small>
+              </div>
+            `).join('')}
+          </div>
+        `}
+        <div class="order-card-actions">
+          <button class="btn btn-secondary btn-sm" data-track-ord="${o.id}">Track Order</button>
+          ${o.can_cancel ? `<button class="btn btn-danger btn-sm" data-cancel-ord="${o.id}">Cancel Order</button>` : ''}
+        </div>
+      </div>`;
+    }).join('') : '<p class="muted">No store orders yet.</p>';
+    $$('[data-track-ord]').forEach((btn) => (btn.onclick = () => {
+      const ord = state.myOrders.find((x) => Number(x.id) === Number(btn.dataset.trackOrd));
+      if (ord) openTrackOrderModal(ord);
+    }));
+    $$('[data-cancel-ord]').forEach((btn) => (btn.onclick = () => {
+      const ord = state.myOrders.find((x) => Number(x.id) === Number(btn.dataset.cancelOrd));
+      if (ord) openCancelOrderModal(ord);
+    }));
 
     $('#my-coupons-list').innerHTML = state.myCoupons.length ? state.myCoupons.map((c) => `
       <div class="coupon-card ${c.used ? 'used' : ''}">
@@ -2509,30 +2748,69 @@
               <td>${can('bookings') ? `<select data-bk-status="${b.id}">${['confirmed', 'pending', 'completed', 'cancelled'].map((st) => `<option value="${st}" ${b.status === st ? 'selected' : ''}>${st}</option>`).join('')}</select>` : esc(b.status)}</td>
             </tr>`).join('')}</tbody>
         </table></div>
-        <h2 style="margin-bottom:8px">Orders (${state.adminCache.orders.length})</h2>
+        <h2 style="margin-bottom:8px">Orders & Live Tracking (${state.adminCache.orders.length})</h2>
         <div class="table-wrap"><table>
-          <thead><tr><th>#</th><th>Customer</th><th>Items</th><th>Total & Payment</th><th>Status</th></tr></thead>
+          <thead><tr><th># / Date (IST)</th><th>Customer</th><th>Items & Total</th><th>Tracking Details</th><th>Status & Save</th></tr></thead>
           <tbody>${state.adminCache.orders.map((o) => `
             <tr>
-              <td>#${o.id}</td><td><strong>${esc(o.user_name)}</strong><div class="muted" style="font-size:0.78rem">${esc(o.address)}</div></td>
-              <td>${(o.items || []).map((i) => `${esc(i.name)} (${esc(i.quality)}) ×${i.qty}`).join('<br>')}</td>
-              <td>₹${o.total} · ${esc(o.payment_mode)}</td>
-              <td>${can('orders') ? `<select data-ord-status="${o.id}">${['placed', 'packed', 'shipped', 'delivered', 'cancelled'].map((st) => `<option value="${st}" ${o.status === st ? 'selected' : ''}>${st}</option>`).join('')}</select>` : esc(o.status)}</td>
+              <td><strong>#${o.id}</strong><div class="muted" style="font-size:0.72rem;white-space:nowrap">${esc(formatIST(o.created_at))}</div></td>
+              <td><strong>${esc(o.user_name)}</strong><div class="muted" style="font-size:0.76rem">${esc(o.address)}</div></td>
+              <td>${(o.items || []).map((i) => `${esc(i.name)} (${esc(i.quality)}) ×${i.qty}`).join('<br>')}<div style="font-weight:700;margin-top:3px">₹${o.total} · ${esc(o.payment_mode)}</div>${o.cancel_reason ? `<div style="color:var(--danger);font-size:0.75rem">Cancel: ${esc(o.cancel_reason)}</div>` : ''}</td>
+              <td style="min-width:190px">
+                ${can('orders') ? `
+                  <input type="text" class="mini-adm-inp" data-ord-track="${o.id}" value="${esc(o.tracking_id || '')}" placeholder="Tracking ID">
+                  <input type="text" class="mini-adm-inp" data-ord-courier="${o.id}" value="${esc(o.courier || '')}" placeholder="Courier (e.g. Delhivery)">
+                  <input type="date" class="mini-adm-inp" data-ord-eta="${o.id}" value="${esc(o.est_delivery || '')}" title="Est. Delivery">
+                  <input type="text" class="mini-adm-inp" data-ord-note="${o.id}" value="${esc(o.status_note || '')}" placeholder="Update note for customer">
+                ` : `<div>${esc(o.tracking_id || '—')}</div><div class="muted" style="font-size:0.76rem">${esc(o.courier || '')} ${esc(o.est_delivery || '')}</div>`}
+              </td>
+              <td>
+                ${can('orders') ? `
+                  <select data-ord-status="${o.id}" style="margin-bottom:6px;width:100%">${['placed', 'packed', 'shipped', 'delivered', 'cancelled'].map((st) => `<option value="${st}" ${o.status === st ? 'selected' : ''}>${st}</option>`).join('')}</select>
+                  <button class="btn btn-primary btn-sm" style="width:100%" data-ord-save="${o.id}">Save</button>
+                ` : `<span class="tag ${orderStatusClass(o.status)}">${esc(o.status)}</span>`}
+              </td>
             </tr>`).join('')}</tbody>
         </table></div>`;
       $$('[data-bk-status]').forEach((s) => (s.onchange = () => api(`/api/admin/bookings/${s.dataset.bkStatus}`, { method: 'PATCH', body: JSON.stringify({ status: s.value }) }).then(() => toast('Booking updated.'))));
-      $$('[data-ord-status]').forEach((s) => (s.onchange = () => api(`/api/admin/orders/${s.dataset.ordStatus}`, { method: 'PATCH', body: JSON.stringify({ status: s.value }) }).then(() => toast('Order updated.'))));
+      $$('[data-ord-save]').forEach((btn) => (btn.onclick = async () => {
+        const id = btn.dataset.ordSave;
+        const body = {
+          status: $(`[data-ord-status="${id}"]`).value,
+          tracking_id: $(`[data-ord-track="${id}"]`).value.trim(),
+          courier: $(`[data-ord-courier="${id}"]`).value.trim(),
+          est_delivery: $(`[data-ord-eta="${id}"]`).value.trim(),
+          status_note: $(`[data-ord-note="${id}"]`).value.trim(),
+        };
+        try {
+          const res = await api(`/api/admin/orders/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+          state.adminCache.orders = state.adminCache.orders.map((x) => (Number(x.id) === Number(id) ? res.order : x));
+          toast(`Order #${id} tracking saved!`, 'success');
+        } catch (err) {
+          toast(err.message || 'Save failed.', 'error');
+        }
+      }));
       return;
     }
 
     if (state.activeAdminTab === 'audit') {
+      const sessStart = state.sessionStartedAt || new Date().toISOString();
       root.innerHTML = `
-        <h2 style="margin-bottom:10px">Security & RBAC Audit Log</h2>
+        <div class="admin-toolbar">
+          <div>
+            <h2>Security & RBAC Audit Log (Real-Time IST)</h2>
+            <p class="muted">All timestamps shown in India Standard Time (Asia/Kolkata).</p>
+          </div>
+          <div class="session-pill">
+            <span>Live Session: <strong id="live-session-dur">00:00:00</strong></span>
+            <small class="muted">Started ${esc(formatIST(sessStart))}</small>
+          </div>
+        </div>
         <div class="table-wrap"><table>
-          <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Details</th><th>Result</th></tr></thead>
+          <thead><tr><th>Time (India / IST)</th><th>Actor</th><th>Action</th><th>Details</th><th>Result</th></tr></thead>
           <tbody>${state.adminCache.logs.map((l) => `
             <tr class="${l.allowed ? '' : 'blocked-row'}">
-              <td style="white-space:nowrap">${esc(l.created_at)}</td>
+              <td style="white-space:nowrap">${esc(formatIST(l.created_at))}</td>
               <td><strong>${esc(l.actor_name)}</strong><div class="muted" style="font-size:0.75rem">${esc(l.actor_role)}</div></td>
               <td><code>${esc(l.action)}</code></td><td>${esc(l.details)}</td>
               <td><span class="tag ${l.allowed ? 'green' : 'red'}">${l.allowed ? 'Allowed' : 'BLOCKED'}</span></td>
@@ -3466,4 +3744,15 @@
   }
 
   boot();
+
+  if (!window.__fcSessionTimer) {
+    window.__fcSessionTimer = setInterval(() => {
+      const el = document.getElementById('live-session-dur');
+      if (el && typeof state !== 'undefined' && state.sessionStartedAt) {
+        const diff = Date.now() - new Date(state.sessionStartedAt).getTime();
+        el.textContent = formatDuration(diff);
+      }
+    }, 1000);
+  }
+
 })();

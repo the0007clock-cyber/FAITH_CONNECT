@@ -140,6 +140,26 @@ function requirePerm(perm) {
   };
 }
 
+
+function formatISTServer(val) {
+  try {
+    const d = val ? new Date(String(val).includes('T') ? val : String(val).replace(' ', 'T') + 'Z') : new Date();
+    if (Number.isNaN(d.getTime())) return String(val || '');
+    return d.toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true,
+    }) + ' IST';
+  } catch {
+    return String(val || '');
+  }
+}
+
 function issueSession(res, userRow) {
   const token = signToken({ uid: userRow.id, role: userRow.role, tv: userRow.token_version });
   setSessionCookie(res, token);
@@ -715,13 +735,30 @@ app.post('/api/auth/login', (req, res) => {
   res.json({ user: sanitizeUser(userRow), token });
 });
 
-app.post('/api/auth/logout', (_req, res) => {
+app.post('/api/auth/logout', (req, res) => {
+  if (req.user) {
+    logAudit({
+      actor: req.user,
+      action: 'LOGOUT_SESSION',
+      targetType: 'session',
+      targetId: req.user.id,
+      details: `${req.user.name} logged out at ${formatISTServer()}.`,
+    });
+  }
   clearSessionCookie(res);
   res.json({ ok: true });
 });
 
 app.get('/api/auth/me', (req, res) => {
-  res.json({ user: req.user });
+  const token = extractToken(req);
+  const payload = token ? verifyToken(token) : null;
+  if (!req.user) return res.json({ user: null, session_started_at: null, server_time_ist: formatISTServer() });
+  res.json({
+    user: req.user,
+    session_started_at: payload?.login_at || null,
+    server_time_ist: formatISTServer(),
+  });
+});
 });
 
 app.patch('/api/auth/religion', requireAuth, (req, res) => {
@@ -1067,6 +1104,38 @@ app.post('/api/bookings', requireAuth, (req, res) => {
 app.get('/api/bookings/mine', requireAuth, (req, res) => {
   const rows = db.prepare('SELECT * FROM bookings WHERE user_id = ? ORDER BY id DESC').all(req.user.id);
   res.json({ bookings: rows });
+
+app.post('/api/bookings/:id/cancel', requireAuth, (req, res) => {
+  const id = Number(req.params.id);
+  const row = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+  if (!row) return res.status(404).json({ error: 'Booking not found.' });
+  if (Number(row.user_id) !== Number(req.user.id)) return res.status(403).json({ error: 'You can only cancel your own bookings.' });
+  if (row.status === 'cancelled') return res.status(400).json({ error: 'Booking is already cancelled.' });
+  if (row.status === 'completed') return res.status(400).json({ error: 'Completed bookings cannot be cancelled.' });
+  const reason = String(req.body.reason || 'Cancelled by customer').trim().slice(0, 200);
+  db.prepare("UPDATE bookings SET status = 'cancelled', notes = CASE WHEN notes = '' THEN ? ELSE notes || ' | ' || ? END WHERE id = ?")
+    .run(`Cancel reason: ${reason}`, `Cancel reason: ${reason}`, id);
+  logAudit({ actor: req.user, action: 'BOOKING_CANCELLED_CUSTOMER', targetType: 'booking', targetId: id, details: `Cancelled booking #${id} at ${formatISTServer()}. Reason: ${reason}` });
+  const updated = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+  broadcastAdmin('booking_updated', { booking: updated });
+  res.json({ booking: updated });
+});
+
+app.patch('/api/bookings/:id/reschedule', requireAuth, (req, res) => {
+  const id = Number(req.params.id);
+  const row = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+  if (!row) return res.status(404).json({ error: 'Booking not found.' });
+  if (Number(row.user_id) !== Number(req.user.id)) return res.status(403).json({ error: 'You can only reschedule your own bookings.' });
+  if (!['pending', 'confirmed'].includes(row.status)) return res.status(400).json({ error: `Cannot reschedule a ${row.status} booking.` });
+  const newDate = String(req.body.booking_date || '').trim();
+  const newTime = String(req.body.booking_time || '').trim();
+  if (!newDate || !newTime) return res.status(400).json({ error: 'New date and time are required.' });
+  db.prepare("UPDATE bookings SET booking_date = ?, booking_time = ?, status = 'pending' WHERE id = ?").run(newDate, newTime, id);
+  logAudit({ actor: req.user, action: 'BOOKING_RESCHEDULED', targetType: 'booking', targetId: id, details: `Rescheduled booking #${id} to ${newDate} ${newTime} at ${formatISTServer()}.` });
+  const updated = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+  broadcastAdmin('booking_updated', { booking: updated });
+  res.json({ booking: updated });
+});
 });
 
 app.patch('/api/bookings/:id/complete', requireAuth, (req, res) => {
@@ -1081,8 +1150,56 @@ app.patch('/api/bookings/:id/complete', requireAuth, (req, res) => {
 });
 
 // ============================================================
-// E-COMMERCE ORDERS (with Quality Variants & Coupon Discount)
+// E-COMMERCE ORDERS (with Quality Variants, Tracking & Cancel)
 // ============================================================
+const VALID_ORDER_STATUSES = ['placed', 'packed', 'shipped', 'delivered', 'cancelled'];
+const CANCELLABLE_ORDER_STATUSES = ['placed', 'packed'];
+
+function makeTrackingId(orderId) {
+  const yr = new Date().getFullYear();
+  return `FC-${yr}-${String(orderId).padStart(5, '0')}`;
+}
+
+function defaultEstDelivery() {
+  const d = new Date(Date.now() + 4 * 24 * 60 * 60 * 1000);
+  return d.toISOString().slice(0, 10);
+}
+
+function formatOrder(o) {
+  if (!o) return null;
+  const items = safeParseJSON(o.items_json, []);
+  let timeline = safeParseJSON(o.timeline_json, []);
+  if (!Array.isArray(timeline) || !timeline.length) {
+    timeline = [{
+      status: 'placed',
+      note: 'Order placed successfully.',
+      at: o.created_at || new Date().toISOString().replace('T', ' ').slice(0, 19),
+      actor: o.user_name || 'Customer',
+    }];
+    if (o.status && o.status !== 'placed') {
+      timeline.push({
+        status: o.status,
+        note: o.status === 'cancelled'
+          ? (o.cancel_reason || 'Order cancelled.')
+          : (o.status_note || `Order marked as ${o.status}.`),
+        at: o.cancelled_at || o.updated_at || o.created_at || '',
+        actor: o.status === 'cancelled' ? (o.cancel_reason ? 'Customer' : 'Admin') : 'Admin',
+      });
+    }
+  }
+  return {
+    ...o,
+    tracking_id: o.tracking_id || makeTrackingId(o.id),
+    courier: o.courier || '',
+    est_delivery: o.est_delivery || '',
+    status_note: o.status_note || '',
+    cancel_reason: o.cancel_reason || '',
+    can_cancel: CANCELLABLE_ORDER_STATUSES.includes(o.status),
+    items,
+    timeline,
+  };
+}
+
 app.post('/api/orders', requireAuth, (req, res) => {
   if (!isFeatureEnabled('feature_store')) {
     return res.status(403).json({ error: 'The store is currently turned off by the Master Admin.' });
@@ -1146,9 +1263,18 @@ app.post('/api/orders', requireAuth, (req, res) => {
   }
 
   const total = Math.max(0, subtotal - discount);
+  const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  const initialTimeline = JSON.stringify([{
+    status: 'placed',
+    note: 'Order placed successfully. Preparing for confirmation.',
+    at: nowStr,
+    actor: req.user.name,
+  }]);
+  const estDelivery = defaultEstDelivery();
+
   const info = db.prepare(`
-    INSERT INTO orders (user_id, user_name, user_contact, religion, items_json, subtotal, discount, coupon_code, total, address, payment_mode, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed')
+    INSERT INTO orders (user_id, user_name, user_contact, religion, items_json, subtotal, discount, coupon_code, total, address, payment_mode, status, est_delivery, timeline_json, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', ?, ?, datetime('now'))
   `).run(
     req.user.id,
     req.user.name,
@@ -1160,8 +1286,13 @@ app.post('/api/orders', requireAuth, (req, res) => {
     appliedCoupon ? appliedCoupon.code : (appliedPromo ? appliedPromo.code : null),
     total,
     address,
-    paymentMode
+    paymentMode,
+    estDelivery,
+    initialTimeline
   );
+
+  const trackingId = makeTrackingId(info.lastInsertRowid);
+  db.prepare('UPDATE orders SET tracking_id = ? WHERE id = ?').run(trackingId, info.lastInsertRowid);
 
   if (appliedCoupon) {
     db.prepare('UPDATE coupons SET used = 1 WHERE id = ?').run(appliedCoupon.id);
@@ -1171,16 +1302,69 @@ app.post('/api/orders', requireAuth, (req, res) => {
   }
 
   const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(info.lastInsertRowid);
-  const fullOrder = { ...order, items: safeParseJSON(order.items_json, []) };
+  const fullOrder = formatOrder(order);
   broadcastAdmin('order_updated', { order: fullOrder });
   res.status(201).json({ order: fullOrder });
 });
 
 app.get('/api/orders/mine', requireAuth, (req, res) => {
   const rows = db.prepare('SELECT * FROM orders WHERE user_id = ? ORDER BY id DESC').all(req.user.id);
-  res.json({
-    orders: rows.map((o) => ({ ...o, items: safeParseJSON(o.items_json, []) })),
+  res.json({ orders: rows.map(formatOrder) });
+});
+
+app.get('/api/orders/:id/track', requireAuth, (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid order ID.' });
+  const row = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
+  if (!row) return res.status(404).json({ error: 'Order not found.' });
+  const isAdmin = ['master_admin', 'sub_admin'].includes(req.user.role);
+  if (!isAdmin && Number(row.user_id) !== Number(req.user.id)) {
+    return res.status(403).json({ error: 'You can only track your own orders.' });
+  }
+  res.json({ order: formatOrder(row) });
+});
+
+app.post('/api/orders/:id/cancel', requireAuth, (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid order ID.' });
+  const row = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
+  if (!row) return res.status(404).json({ error: 'Order not found.' });
+  if (Number(row.user_id) !== Number(req.user.id)) {
+    return res.status(403).json({ error: 'You can only cancel your own orders.' });
+  }
+  if (row.status === 'cancelled') {
+    return res.status(400).json({ error: 'This order is already cancelled.' });
+  }
+  if (!CANCELLABLE_ORDER_STATUSES.includes(row.status)) {
+    return res.status(400).json({ error: `Orders that are already ${row.status} cannot be cancelled online. Please contact support.` });
+  }
+
+  const reason = String(req.body.reason || 'Cancelled by customer').trim().slice(0, 250);
+  const formattedExisting = formatOrder(row);
+  const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  const nextTimeline = [
+    ...formattedExisting.timeline,
+    { status: 'cancelled', note: reason || 'Cancelled by customer.', at: nowStr, actor: req.user.name },
+  ];
+
+  db.prepare(`
+    UPDATE orders
+    SET status = 'cancelled', cancel_reason = ?, status_note = ?, cancelled_at = datetime('now'), timeline_json = ?, updated_at = datetime('now')
+    WHERE id = ?
+  `).run(reason, reason, JSON.stringify(nextTimeline), id);
+
+  logAudit({
+    actor: req.user,
+    action: 'ORDER_CANCELLED_CUSTOMER',
+    targetType: 'order',
+    targetId: id,
+    details: `Customer ${req.user.name} cancelled order #${id}. Reason: ${reason}`,
   });
+
+  const updated = formatOrder(db.prepare('SELECT * FROM orders WHERE id = ?').get(id));
+  broadcastAdmin('order_updated', { order: updated });
+  broadcastPublic('order_status_updated', { order_id: id, user_id: updated.user_id, status: 'cancelled' });
+  res.json({ order: updated });
 });
 
 // ============================================================
@@ -1737,14 +1921,47 @@ app.patch('/api/admin/bookings/:id', requireAdmin, requirePerm('bookings'), (req
 
 app.get('/api/admin/orders', requireAdmin, (_req, res) => {
   const rows = db.prepare('SELECT * FROM orders ORDER BY id DESC').all();
-  res.json({ orders: rows.map((o) => ({ ...o, items: safeParseJSON(o.items_json, []) })) });
+  res.json({ orders: rows.map(formatOrder) });
 });
 
 app.patch('/api/admin/orders/:id', requireAdmin, requirePerm('orders'), (req, res) => {
-  const status = ['placed', 'packed', 'shipped', 'delivered', 'cancelled'].includes(req.body.status) ? req.body.status : 'placed';
-  db.prepare('UPDATE orders SET status = ? WHERE id = ?').run(status, Number(req.params.id));
-  logAudit({ actor: req.user, action: 'ORDER_STATUS', targetType: 'order', targetId: req.params.id, details: `Updated order #${req.params.id} to ${status}.` });
-  res.json({ ok: true });
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Order not found.' });
+  const status = VALID_ORDER_STATUSES.includes(req.body.status) ? req.body.status : existing.status;
+  const trackingId = req.body.tracking_id !== undefined ? String(req.body.tracking_id).trim().slice(0, 60) : (existing.tracking_id || makeTrackingId(id));
+  const courier = req.body.courier !== undefined ? String(req.body.courier).trim().slice(0, 80) : (existing.courier || '');
+  const estDelivery = req.body.est_delivery !== undefined ? String(req.body.est_delivery).trim().slice(0, 40) : (existing.est_delivery || '');
+  const statusNote = req.body.status_note !== undefined ? String(req.body.status_note).trim().slice(0, 220) : (existing.status_note || '');
+  const cancelReason = status === 'cancelled' ? (String(req.body.cancel_reason || statusNote || existing.cancel_reason || 'Cancelled by admin').trim().slice(0, 250)) : (existing.cancel_reason || '');
+
+  const formattedPrev = formatOrder(existing);
+  const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  const noteChanged = req.body.status_note !== undefined && statusNote !== (existing.status_note || '');
+  const statusChanged = status !== existing.status;
+  const nextTimeline = (statusChanged || noteChanged)
+    ? [...formattedPrev.timeline, { status, note: statusNote || (status === 'cancelled' ? cancelReason : `Order marked as ${status}.`), at: nowStr, actor: req.user.name }]
+    : formattedPrev.timeline;
+
+  db.prepare(`
+    UPDATE orders
+    SET status = ?, tracking_id = ?, courier = ?, est_delivery = ?, status_note = ?, cancel_reason = ?,
+        cancelled_at = CASE WHEN ? = 'cancelled' THEN COALESCE(cancelled_at, datetime('now')) ELSE cancelled_at END,
+        timeline_json = ?, updated_at = datetime('now')
+    WHERE id = ?
+  `).run(status, trackingId, courier, estDelivery, statusNote, cancelReason, status, JSON.stringify(nextTimeline), id);
+
+  logAudit({
+    actor: req.user,
+    action: 'ORDER_STATUS',
+    targetType: 'order',
+    targetId: id,
+    details: `Order #${id} → ${status}${trackingId ? ` | Track: ${trackingId}` : ''}${courier ? ` | ${courier}` : ''} (${formatISTServer()})`,
+  });
+  const updated = formatOrder(db.prepare('SELECT * FROM orders WHERE id = ?').get(id));
+  broadcastAdmin('order_updated', { order: updated });
+  broadcastPublic('order_status_updated', { order_id: id, user_id: updated.user_id, status });
+  res.json({ ok: true, order: updated });
 });
 
 app.get('/api/admin/coupons', requireAdmin, (_req, res) => {

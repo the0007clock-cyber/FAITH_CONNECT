@@ -242,6 +242,33 @@ async function syncOnceFromTurso(db) {
     await tursoPipeline(tables.map((t) => ({ sql: ensureCreateIfNotExists(t.sql) })));
   }
 
+  // 2b. Ensure new local columns (e.g. orders tracking/cancel fields) exist on Turso tables
+  try {
+    const infoRes = await tursoPipeline(tables.map((t) => ({ sql: `PRAGMA table_info("${t.name}")` })));
+    const alterStmts = [];
+    for (let i = 0; i < tables.length; i++) {
+      const tName = tables[i].name;
+      const remoteColNames = new Set((infoRes[i]?.rows || []).map((r) => String(r[1] || '')));
+      const localInfo = db.prepare(`PRAGMA table_info("${tName}")`).all();
+      for (const lc of localInfo) {
+        if (!remoteColNames.has(lc.name)) {
+          // SQLite ALTER TABLE ADD COLUMN requires constant defaults (no datetime('now') expressions)
+          const rawDef = lc.dflt_value !== null && lc.dflt_value !== undefined ? String(lc.dflt_value) : null;
+          const isConstDef = rawDef !== null && !/\(.*\)/.test(rawDef);
+          const typeSql = lc.type || 'TEXT';
+          const defSql = isConstDef ? ` DEFAULT ${rawDef}` : '';
+          alterStmts.push({ sql: `ALTER TABLE "${tName}" ADD COLUMN "${lc.name}" ${typeSql}${defSql}` });
+        }
+      }
+    }
+    if (alterStmts.length) {
+      await tursoPipeline(alterStmts);
+      console.log(`[Turso] Applied ${alterStmts.length} safe column migration(s).`);
+    }
+  } catch (migErr) {
+    console.error('[Turso] Column migration check skipped:', migErr.message);
+  }
+
   // 3. Check if Turso already holds users (live persistent state)
   const [countRes] = await tursoPipeline([{ sql: 'SELECT COUNT(*) AS c FROM users' }]);
   const remoteUserCount = Number(countRes?.rows?.[0]?.[0] || 0);
