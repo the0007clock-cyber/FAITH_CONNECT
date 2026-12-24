@@ -161,7 +161,7 @@ function formatISTServer(val) {
 }
 
 function issueSession(res, userRow) {
-  const token = signToken({ uid: userRow.id, role: userRow.role, tv: userRow.token_version });
+  const token = signToken({ uid: userRow.id, role: userRow.role, tv: userRow.token_version, login_at: new Date().toISOString() });
   setSessionCookie(res, token);
   return token;
 }
@@ -730,16 +730,15 @@ app.post('/api/auth/login', (req, res) => {
     return res.status(403).json({ error: 'This account has been suspended by the Master Admin.' });
   }
   const token = issueSession(res, userRow);
-  if (userRow.role !== 'user') {
-    logAudit({
-      actor: sanitizeUser(userRow),
-      action: 'ADMIN_LOGIN',
-      targetType: 'auth',
-      targetId: userRow.id,
-      details: `${userRow.role_title || userRow.role} signed in.`,
-    });
-  }
-  res.json({ user: sanitizeUser(userRow), token });
+  const istNow = formatISTServer();
+  logAudit({
+    actor: sanitizeUser(userRow),
+    action: userRow.role !== 'user' ? 'ADMIN_LOGIN' : 'LOGIN_SESSION',
+    targetType: 'session',
+    targetId: userRow.id,
+    details: `${userRow.name} (${userRow.role_title || userRow.role}) signed in at ${istNow}.`,
+  });
+  res.json({ user: sanitizeUser(userRow), token, server_time_ist: istNow });
 });
 
 app.post('/api/auth/logout', (req, res) => {
@@ -1110,6 +1109,7 @@ app.post('/api/bookings', requireAuth, (req, res) => {
 app.get('/api/bookings/mine', requireAuth, (req, res) => {
   const rows = db.prepare('SELECT * FROM bookings WHERE user_id = ? ORDER BY id DESC').all(req.user.id);
   res.json({ bookings: rows });
+});
 
 app.post('/api/bookings/:id/cancel', requireAuth, (req, res) => {
   const id = Number(req.params.id);
@@ -1141,7 +1141,6 @@ app.patch('/api/bookings/:id/reschedule', requireAuth, (req, res) => {
   const updated = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
   broadcastAdmin('booking_updated', { booking: updated });
   res.json({ booking: updated });
-});
 });
 
 app.patch('/api/bookings/:id/complete', requireAuth, (req, res) => {
