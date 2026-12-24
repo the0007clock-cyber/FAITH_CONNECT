@@ -123,7 +123,11 @@ async function flushQueue() {
       while (state.queue.length) {
         const batch = state.queue.splice(0, 40);
         try {
-          await tursoPipeline(batch);
+          await tursoPipeline([
+            { sql: 'PRAGMA foreign_keys = OFF;' },
+            ...batch,
+            { sql: 'PRAGMA foreign_keys = ON;' },
+          ]);
           state.syncedWrites += batch.length;
           state.lastSyncAt = new Date().toISOString();
           state.lastError = null;
@@ -134,6 +138,20 @@ async function flushQueue() {
             state.queue.unshift(...batch);
             setTimeout(() => flushQueue(), 3000);
             break;
+          }
+          // Fallback: replay individually so one bad statement never drops unrelated writes
+          for (const stmt of batch) {
+            try {
+              await tursoPipeline([
+                { sql: 'PRAGMA foreign_keys = OFF;' },
+                stmt,
+                { sql: 'PRAGMA foreign_keys = ON;' },
+              ]);
+              state.syncedWrites += 1;
+              state.lastSyncAt = new Date().toISOString();
+            } catch (singleErr) {
+              console.error('[Turso Single Write Skip]', singleErr.message, stmt.sql.slice(0, 60));
+            }
           }
         }
       }
