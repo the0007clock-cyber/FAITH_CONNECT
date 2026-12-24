@@ -1,0 +1,19 @@
+name: Keep FaithConnect Awake
+
+on:
+  schedule:
+    # Pings every 10 minutes to help prevent free-tier Render idle sleep
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ping live health endpoint
+        run: |
+          echo "Checking FaithConnect health at $(date -u)"
+          RESP=$(curl -sS --max-time 60 --retry 2 --retry-delay 5 -w "\nHTTP_CODE:%{http_code}" https://faithconnect-ryhu.onrender.com/api/health || true)
+          echo "$RESP"
+          echo "$RESP" | grep -q "HTTP_CODE:200" || echo "Warning: non-200 response (service may still be waking up)."

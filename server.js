@@ -2066,6 +2066,24 @@ app.delete('/api/admin/fonts/:name', requireAdmin, requireMasterAdmin('BLOCKED_F
   res.json({ fonts: next });
 });
 
+// Public lightweight health & persistence check (zero secrets leaked)
+app.get('/api/health', (_req, res) => {
+  const st = getTursoStatus();
+  res.json({
+    ok: true,
+    status: 'ready',
+    uptime_s: Math.floor(process.uptime()),
+    db: {
+      mode: st.mode,
+      configured: st.configured,
+      active: st.active,
+      last_sync_at: st.last_sync_at,
+      pending_writes: st.pending_writes,
+    },
+    timestamp: new Date().toISOString(),
+  });
+});
+
 // Express 5 error handler
 app.use((err, _req, res, _next) => {
   console.error(err);
@@ -2080,9 +2098,12 @@ app.use((req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
+let httpServer = null;
+let shuttingDown = false;
+
 async function startServer() {
   await bootstrapTurso(db);
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer = app.listen(PORT, '0.0.0.0', () => {
     const st = getTursoStatus();
     console.log(`FaithConnect server running at http://localhost:${PORT} [DB: ${st.mode}]`);
   });
@@ -2090,8 +2111,23 @@ async function startServer() {
 
 for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, async () => {
-    await flushQueue().catch(() => {});
-    process.exit(0);
+    if (shuttingDown) return;
+    shuttingDown = true;
+    try {
+      if (httpServer) {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, 1500);
+          if (timer.unref) timer.unref();
+          httpServer.close(() => resolve());
+        });
+      }
+      await Promise.race([
+        flushQueue().catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 4000)),
+      ]);
+    } finally {
+      process.exit(0);
+    }
   });
 }
 
